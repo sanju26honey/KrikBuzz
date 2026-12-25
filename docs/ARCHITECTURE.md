@@ -97,7 +97,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 73 | Local infra | No Docker on the dev PC. Redis + Postgres run as containers on Sanju's **other Windows machine on the same LAN**, driven from the dev PC with the Docker CLI over an SSH context (`docker context create devbox --docker host=ssh://<user>@<devbox>`), so `docker compose up` here starts them there. API, hubs and web run as local Node processes; kill-a-hub = stop a local hub process. Devbox needs Windows OpenSSH Server on, Docker Desktop running under the same user, a fixed address (hostname or DHCP reservation), firewall open for 6379/5432 on the Private profile only, passwords on both. Fallback if the SSH context misbehaves on Windows: start the containers there by hand and point `.env` at the devbox. CI still uses service containers |
 | 74 | Node version | **Node 26 LTS** pinned in `.nvmrc`, `engines` and Render; fall back to Node 24 only if uWebSockets.js lacks Node 26 binaries (uWS installs from its GitHub tag, not npm) |
 | 75 | Git workflow | Short-lived branch per milestone (e.g. `m2-engine`), PR into `main` with CI required, squash merge, Conventional Commits; `main` always deployable (it auto-deploys) |
-| 76 | Lint / format | Biome (lint + format) with a lefthook pre-commit hook on changed files |
+| 76 | Lint / format | ESLint (typescript-eslint strict, type-checked) + Prettier, with a lefthook pre-commit hook on changed files. Biome and Turborepo dropped: Windows Smart App Control on the dev PC blocks their native binaries; tools must run inside Node. TypeScript pinned to 6.0 (typescript-eslint supports < 6.1) |
 | — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup; Render deploys from `render.yaml` on push to `main`, Vercel via Git integration, Worker via a `wrangler` GitHub Action; Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
 | 35 | Ball persistence | Save **every** ball: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free) |
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
@@ -271,7 +271,7 @@ Rate limits run in-process per instance (no Upstash cost).
 | Phone offline | read-only from IndexedDB; reconnect with `since` on `online` |
 
 ## 13. Repo layout and milestones
-pnpm + Turborepo monorepo:
+pnpm workspace monorepo (`pnpm -r` runs package scripts in dependency order; no Turborepo, decision 76):
 - `apps/web` (Next.js PWA), `apps/api` (Fastify), `apps/hub` (uWS)
 - `packages/contracts` (zod REST + WS schemas), `packages/engine` (deterministic generator, scoring rules),
   `packages/core` (Upstash helpers, governor, LLM chain), `packages/db` (Drizzle schema + migrations)
