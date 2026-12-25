@@ -198,7 +198,7 @@ describe('simulate', () => {
     expect(await send({ action: 'resume' })).toBe(102);
     t.advance(5);
     const { balls } = await t.balls('?since=101', 'jai-che');
-    expect(balls.map((b) => b.seq)).toEqual([102, 103, 104]);
+    expect(balls.map((b) => b.seq)).toEqual([102, 103, 104, 105]);
     expect(balls.map((b) => b.runs).slice(0, 2)).toEqual([6, 6]);
   });
 
