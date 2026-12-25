@@ -1,0 +1,258 @@
+'use client';
+
+import {
+  type Ball,
+  type LeaderboardResponse,
+  type LeaderboardScope,
+  type Prediction,
+  PREDICTION_BUCKETS,
+  type PredictionBucket,
+} from '@krikbuzz/contracts';
+import { useCallback, useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { ApiFailure, fetchLeaderboard, fetchMyPredictions, sendPrediction } from '@/lib/api';
+import { loadLeaderboard, saveLeaderboard } from '@/lib/db';
+import type { LiveState } from '@/lib/live-match';
+import { lockSeconds, type OverChoice, openOvers, overKey } from '@/lib/predict';
+import { setSession, useSession } from '@/lib/session';
+import { SignIn } from './sign-in';
+
+/** Every match ticks at this pace unless an admin changes it; the countdown is only a guide. */
+const INTERVAL_MS = 2500;
+
+const label = ({ innings, over }: OverChoice) => `Innings ${innings}, over ${over}`;
+const value = ({ innings, over }: OverChoice) => `${innings}-${over}`;
+
+const STATUS: Record<Prediction['status'], string> = {
+  open: 'Open',
+  locked: 'Locked',
+  won: 'Won +10',
+  lost: 'Missed',
+  void: 'Over not completed',
+};
+
+function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState; refresh: string }) {
+  const session = useSession();
+  const last = state.balls.at(-1);
+  const open = openOvers(last);
+  const [chosen, setChosen] = useState('');
+  const [picks, setPicks] = useState<Prediction[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const token = session?.token;
+  const offline = state.connection === 'offline';
+  // A chosen over that has since started falls back to the next one.
+  const target = open.find((o) => value(o) === chosen) ?? open[0];
+
+  const fail = useCallback((failure: unknown) => {
+    if (failure instanceof ApiFailure && failure.status === 401) setSession(null);
+    else setError(failure instanceof ApiFailure ? failure.message : 'No connection. Try again.');
+  }, []);
+
+  const load = useCallback(async () => {
+    if (token === undefined) return;
+    try {
+      setPicks((await fetchMyPredictions(matchId, token)).predictions);
+    } catch (failure) {
+      fail(failure);
+    }
+  }, [matchId, token, fail]);
+
+  useEffect(() => {
+    void load();
+  }, [load, refresh]);
+
+  if (!session) return <SignIn />;
+
+  const picked = picks.find((p) => target && p.innings === target.innings && p.over === target.over);
+  const pick = async (bucket: PredictionBucket) => {
+    if (!target) return;
+    setBusy(true);
+    setError('');
+    try {
+      await sendPrediction(matchId, session.token, { ...target, bucket });
+      await load();
+    } catch (failure) {
+      fail(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="bg-card space-y-3 rounded-xl border p-3">
+        <h2 className="text-lg font-bold">Runs in the over</h2>
+        {target ? (
+          <>
+            <select
+              aria-label="Over to predict"
+              className="bg-background border-input h-11 w-full rounded-lg border px-3 text-base"
+              value={value(target)}
+              onChange={(e) => {
+                setChosen(e.target.value);
+              }}
+            >
+              {open.map((o) => (
+                <option key={value(o)} value={value(o)}>
+                  {label(o)}
+                </option>
+              ))}
+            </select>
+            {target === open[0] && (
+              <p className="text-muted-foreground text-sm">
+                Locks in about {lockSeconds(last, INTERVAL_MS)} s.
+              </p>
+            )}
+            <div className="grid grid-cols-3 gap-2">
+              {PREDICTION_BUCKETS.map((bucket) => (
+                <Button
+                  key={bucket}
+                  variant={picked?.bucket === bucket ? 'default' : 'outline'}
+                  aria-pressed={picked?.bucket === bucket}
+                  aria-label={`${bucket} runs`}
+                  className="score-type h-14 text-xl"
+                  disabled={busy || offline}
+                  onClick={() => {
+                    void pick(bucket);
+                  }}
+                >
+                  {bucket}
+                </Button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="text-muted-foreground">The next match starts in a moment.</p>
+        )}
+        {error && (
+          <p role="alert" className="text-destructive text-sm font-medium">
+            {error}
+          </p>
+        )}
+      </section>
+
+      {picks.length > 0 && (
+        <section className="bg-card rounded-xl border px-3 py-3">
+          <h2 className="text-lg font-bold">Your picks</h2>
+          <ul>
+            {picks.toReversed().map((p) => {
+              const crowd = state.crowd[overKey(p)];
+              return (
+                <li key={overKey(p)} className="border-b py-2 last:border-b-0">
+                  <div className="flex justify-between gap-3">
+                    <span>
+                      {label(p)}: <b>{p.bucket}</b>
+                    </span>
+                    <span className="shrink-0 font-semibold">{STATUS[p.status]}</span>
+                  </div>
+                  {crowd && (
+                    <p className="text-muted-foreground text-sm">
+                      Crowd:{' '}
+                      {PREDICTION_BUCKETS.map((b) => `${b} ${Math.round((crowd[b] ?? 0) * 100)}%`).join(', ')}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      <Button
+        variant="link"
+        className="h-11 w-full"
+        onClick={() => {
+          setPicks([]);
+          setSession(null);
+        }}
+      >
+        Sign out {session.user.name}
+      </Button>
+    </>
+  );
+}
+
+const SCOPES: [LeaderboardScope, string][] = [
+  ['match', 'This match'],
+  ['week', 'This week'],
+];
+
+function Leaderboard({ matchId, refresh }: { matchId: string; refresh: string }) {
+  const session = useSession();
+  const [scope, setScope] = useState<LeaderboardScope>('match');
+  const [board, setBoard] = useState<LeaderboardResponse>();
+
+  useEffect(() => {
+    const gone = new AbortController();
+    void (async () => {
+      const saved = await loadLeaderboard(matchId, scope);
+      if (!gone.signal.aborted && saved) setBoard(saved);
+      try {
+        const fresh = await fetchLeaderboard(matchId, scope);
+        if (!gone.signal.aborted) setBoard(fresh);
+        await saveLeaderboard(matchId, fresh);
+      } catch {
+        // Offline: the saved board stays.
+      }
+    })();
+    return () => {
+      gone.abort();
+    };
+  }, [matchId, scope, refresh]);
+
+  const entries = board?.scope === scope ? board.entries : undefined;
+
+  return (
+    <section className="bg-card rounded-xl border px-3 py-3">
+      <h2 className="text-lg font-bold">Leaderboard</h2>
+      <div className="my-2 grid grid-cols-2 gap-2">
+        {SCOPES.map(([key, name]) => (
+          <Button
+            key={key}
+            variant={scope === key ? 'secondary' : 'ghost'}
+            aria-pressed={scope === key}
+            className="h-11"
+            onClick={() => {
+              setScope(key);
+            }}
+          >
+            {name}
+          </Button>
+        ))}
+      </div>
+      {entries === undefined ? (
+        <p className="text-muted-foreground py-4 text-center">Loading.</p>
+      ) : entries.length === 0 ? (
+        <p className="text-muted-foreground py-4 text-center">No points yet.</p>
+      ) : (
+        <ol>
+          {entries.map((e) => (
+            <li
+              key={e.userId}
+              className={`flex items-baseline gap-3 border-b py-2 last:border-b-0 ${
+                e.userId === session?.user.id ? 'font-bold' : ''
+              }`}
+            >
+              <span className="score-type w-8 shrink-0">{e.rank}</span>
+              <span className="min-w-0 flex-1 truncate">{e.name}</span>
+              <span className="score-type shrink-0">{e.points} pts</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+export function Predict({ state }: { state: LiveState }) {
+  const last: Ball | undefined = state.balls.at(-1);
+  // Changes when an over starts or finishes, or the API announces a result.
+  const refresh = `${last?.editionId}/${last?.innings}/${last?.over}/${last?.ball === 6}/${state.results}`;
+  return (
+    <div className="space-y-4">
+      <Picks matchId={state.matchId} state={state} refresh={refresh} />
+      <Leaderboard matchId={state.matchId} refresh={refresh} />
+    </div>
+  );
+}

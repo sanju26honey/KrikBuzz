@@ -65,6 +65,11 @@ export class MatchService {
     }
   }
 
+  /** The match's simulation; 404 for an unknown id. */
+  engine(matchId: string): MatchEngine {
+    return this.match(matchId).engine;
+  }
+
   list(): MatchSummary[] {
     const now = this.now();
     return [...this.matches.values()].map(({ engine }) => {

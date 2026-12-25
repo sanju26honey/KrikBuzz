@@ -79,6 +79,25 @@ export class MatchEngine {
     return out;
   }
 
+  /** The deliveries of edition `n` (1-based) up to and including `to`. */
+  editionBalls(n: number, to: number): EngineBall[] {
+    // Folding to `to` records where every edition up to there starts.
+    if (n > this.starts.length) this.balls(to, to);
+    const start = this.starts[n - 1];
+    if (start === undefined) return [];
+    const id = editionId(this.config, n);
+    const out: EngineBall[] = [];
+    const end = Math.min(to, (this.starts[n] ?? Infinity) - 1);
+    if (end < start) return out;
+    this.seek(start);
+    while (this.cursor.next <= end) {
+      const ball = this.step();
+      if (ball.editionId !== id) break;
+      out.push(ball);
+    }
+    return out;
+  }
+
   /** The score and players after delivery `seq` (-1: before the first ball). */
   stateAt(seq: number): MatchState {
     if (seq >= 0) {

@@ -59,6 +59,19 @@ describe('live match', () => {
     t.match.stop();
   });
 
+  it('keeps the crowd split and counts announced results', async () => {
+    const t = harness();
+    await vi.waitFor(() => {
+      expect(t.socket()).toBeDefined();
+    });
+    const over = { editionId: 'demo:1:1', innings: 1 as const, over: 2 };
+    const crowdSplit = { '0-5': 1, '6-10': 0, '11+': 0 };
+    t.socket().onMessage({ type: 'prediction_window', ...over, open: false, locksAtSeq: 6, crowdSplit });
+    t.socket().onMessage({ type: 'prediction_result', ...over, runs: 3, bucket: '0-5', void: false });
+    expect(t.match.store.getState()).toMatchObject({ crowd: { 'demo:1:1/1/2': crowdSplit }, results: 1 });
+    t.match.stop();
+  });
+
   it('can be stopped and started again, as React does in development', async () => {
     const openSocket = vi.fn(() => () => undefined);
     const match = createLiveMatch('demo', {
@@ -103,6 +116,8 @@ describe('figures with balls missing', () => {
     battingFirst: {},
     updatedAt: 0,
     historyFailed: false,
+    crowd: {},
+    results: 0,
   });
 
   it('are withheld for a gap in the innings or a missing start', () => {

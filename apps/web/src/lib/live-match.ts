@@ -1,8 +1,16 @@
 /** One open match: the on-device copy first, then the socket, with REST filling history and gaps. */
-import type { Ball, MatchState, MatchSummary, ServerMessage, TeamRef } from '@krikbuzz/contracts';
+import type {
+  Ball,
+  MatchState,
+  MatchSummary,
+  PredictionBucket,
+  ServerMessage,
+  TeamRef,
+} from '@krikbuzz/contracts';
 import { createStore } from 'zustand/vanilla';
 import { fetchBalls, fetchMatches } from './api';
 import { loadMatch, loadMatchList, saveMatch, saveMatchList, wipeMatch } from './db';
+import { overKey } from './predict';
 import { type Connection, openSocket, type SocketOptions } from './socket';
 
 /** An innings is at most 120 legal balls; this comfortably covers a whole edition. */
@@ -22,6 +30,10 @@ export interface LiveState {
   /** When data last arrived from the server. */
   updatedAt: number | null;
   historyFailed: boolean;
+  /** Share of picks per bucket of locked overs, by `overKey`. */
+  crowd: Record<string, Partial<Record<PredictionBucket, number>>>;
+  /** Counts settlements announced, so the picks and the board are fetched again. */
+  results: number;
 }
 
 export function mergeBalls(current: Ball[], incoming: readonly Ball[]): Ball[] {
@@ -52,6 +64,8 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     battingFirst: {},
     updatedAt: null,
     historyFailed: false,
+    crowd: {},
+    results: 0,
   }));
 
   let epochId: number | undefined;
@@ -168,6 +182,15 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
         store.setState((s) => ({
           balls: s.balls.map((b) => (b.seq === message.seq ? { ...b, commentary: message.text } : b)),
         }));
+        break;
+      case 'prediction_window': {
+        const { crowdSplit } = message;
+        if (crowdSplit) store.setState((s) => ({ crowd: { ...s.crowd, [overKey(message)]: crowdSplit } }));
+        break;
+      }
+      case 'prediction_result':
+      case 'leaderboard':
+        store.setState((s) => ({ results: s.results + 1 }));
         break;
       default:
         break;

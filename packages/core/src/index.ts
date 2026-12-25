@@ -1,1 +1,6 @@
-export { createTimelinePublisher, subscribeTimelines, type TimelinePublisher } from './timeline.js';
+export {
+  createEventPublisher,
+  type EventPublisher,
+  subscribeTimelines,
+  type TimelinePublisher,
+} from './timeline.js';

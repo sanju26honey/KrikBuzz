@@ -4,8 +4,10 @@ import {
   BallsQuery,
   type ErrorCode,
   type ErrorResponse,
+  LeaderboardQuery,
   LoginRequest,
   MatchId,
+  PredictionRequest,
   SignupRequest,
   SimulateRequest,
 } from '@krikbuzz/contracts';
@@ -14,14 +16,17 @@ import { z } from 'zod';
 import type { Auth } from './auth.js';
 import { ApiError } from './errors.js';
 import type { MatchService } from './match-service.js';
+import type { PredictionService } from './prediction-service.js';
 import { RateLimiter } from './rate-limit.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const SIGNUPS_PER_HOUR = 5;
+const PICKS_PER_MINUTE = 30;
 
 export interface AppOptions {
   auth: Auth;
   matches: MatchService;
+  predictions: PredictionService;
   webOrigin?: string | undefined;
   edgeKey?: string | undefined;
   logger?: boolean;
@@ -42,9 +47,11 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 export async function buildApp(options: AppOptions) {
-  const { auth, matches, edgeKey } = options;
+  const { auth, matches, predictions, edgeKey } = options;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
   const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
+
+  const picks = new RateLimiter(PICKS_PER_MINUTE, 60_000, options.now);
 
   if (options.webOrigin !== undefined) await app.register(cors, { origin: options.webOrigin });
 
@@ -93,6 +100,25 @@ export async function buildApp(options: AppOptions) {
   app.get('/api/matches/:id/balls', (request) =>
     matches.balls(parse(Params, request.params).id, parse(BallsQuery, request.query)),
   );
+
+  app.post('/api/matches/:id/predictions', async (request) => {
+    const user = await auth.verify(request.headers.authorization);
+    const { id } = parse(Params, request.params);
+    const body = parse(PredictionRequest, request.body);
+    if (!picks.take(user.sub)) throw new ApiError('rate_limited', 'too many picks, try again in a minute');
+    return { prediction: await predictions.predict(id, user.sub, body) };
+  });
+  app.get('/api/matches/:id/predictions', async (request, reply) => {
+    const user = await auth.verify(request.headers.authorization);
+    reply.header('cache-control', 'private, no-store');
+    return predictions.mine(parse(Params, request.params).id, user.sub);
+  });
+  app.get('/api/matches/:id/leaderboard', (request) => {
+    const { id } = parse(Params, request.params);
+    // Settling looks the match up, so an unknown one is a 404.
+    matches.engine(id);
+    return predictions.leaderboard(id, parse(LeaderboardQuery, request.query).scope);
+  });
 
   app.post('/api/matches/:id/simulate', async (request) => {
     const user = await auth.verify(request.headers.authorization);
