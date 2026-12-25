@@ -1,0 +1,347 @@
+# KrikBuzz Live — System Architecture (design under discussion)
+
+## 1. Context
+KrikBuzz Live is a mobile-first, real-time cricket match centre built as a system-design hackathon entry. Fans get
+a live scoreboard, ball-by-ball feed, commentary, predictions, leaderboard, fan chat and "Ask the match". It must
+pass the required API/WS contract, do G1 (WebSocket hub across 2 instances with Redis pub/sub) and G2 (AI innings
+summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard, voice Ask).
+
+**Hard constraints**
+- **Free tiers only.** Any service without a usable $0 tier is out.
+- **Lifetime:** it needs to run well for **one hackathon week**.
+- **Latency:** nothing user-facing waits on the database or the LLM. Server-side target: ball → last socket write
+  p99 < 20 ms per hub. Ball-to-screen adds the fan → Singapore hop (~40–60 ms from India).
+
+## 2. Required contract (graders' tests)
+- `GET /api/health` → `{ "status": "ok" }`
+- `POST /api/auth/signup {email,password,name}`, `POST /api/auth/login {email,password}` → `{ token, user }`; Bearer auth
+- `GET /api/matches`; `GET /api/matches/:id/balls?since=<seq>` → `{ balls: [...] }` (every ball after seq)
+- WebSocket `/ws?matchId=<id>&since=<seq>`; each ball is JSON with `"type":"ball"` and increasing integer `seq`
+- `POST /api/matches/:id/predictions {innings, over, bucket}`; bucket `0-5`, `6-10`, `11+`
+- `GET /api/matches/:id/leaderboard`; `POST /api/matches/:id/chat {text}`; `POST /api/matches/:id/ask {question}` → `{ answer }`
+- `POST /api/matches/:id/simulate` is admin only
+- A simulator drives an always-live match `demo`, at least one ball every 3 s, looping forever
+
+## 3. Decisions so far
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Language | Node.js + TypeScript everywhere; zod contracts shared with Next.js |
+| 2 | Frontend | Next.js App Router, mobile-first PWA, on Vercel Hobby (free) |
+| 3 | Real-time transport | Raw WebSocket on uWebSockets.js. socket.io rejected: its framing breaks the `/ws` contract |
+| 4 | Backend host | **Render free, Singapore**, 3 services: API, hub A, hub B (≈ 504 h/week < 750 h free). Pinger all week (decision 48) |
+| 5 | Edge routing | Superseded by decision 47 (Cloudflare Worker on workers.dev); Caddy dropped |
+| 6 | Redis | **Upstash free** (500K commands/month), Singapore. Never touched per ball |
+| 7 | Database | **Supabase free** Postgres, Singapore, via Drizzle ORM |
+| 8 | Region | Render, Upstash, Supabase all in Singapore (~1–2 ms apart) |
+| 9 | Simulation | **Deterministic and clock-driven** (section 5). Probability engine, fictional teams; ratings, phase and pressure skew outcomes |
+| 10 | Format | T20: 120 legal balls per innings; at 2.5 s/delivery an innings ≈ 5 min and a full loop ≈ 11 min (decision 51) |
+| 11 | Demo loop | `seq` never resets; each loop is a new `editionId`; predictions, leaderboard and summaries keyed by edition |
+| 12 | Live matches | `demo` + 2 more simulated matches |
+| 13 | Ball fan-out (G1) | Each hub computes every ball itself from shared `epoch + seed + timeline`. Upstash pub/sub carries only non-deterministic events (chat, retracts, admin overrides, results, AI text). Accepted risk: a literal G1 reading expects balls via Redis |
+| 14 | Side-effect owner | The API is the only process that calls the LLM, settles predictions and writes to Supabase |
+| 15 | Access | Watching is public; predict, chat, report and Ask need a JWT |
+| 16 | Auth | bcrypt cost 10 (decision 58); HS256 JWT, 7-day expiry, claims `{sub, name, role}`; admin account seeded from env (decision 60); verified with no DB hit |
+| 17 | Commentary | Instant template line on every ball. LLM rewrite **only for wickets** on watched balls (decision 69); boundaries, milestones and over summaries use rich templates. Unwatched balls: template only |
+| 18 | AI innings summary | Mandatory for every innings someone watched or later opens; generated lazily, cached forever |
+| 19 | LLM providers | Chain: several Groq models → several free Gemini Flash models → template; governor tracks each provider/model (decision 46 supersedes the earlier "one Groq model" choice) |
+| 20 | Ask streaming | Contract JSON endpoint unchanged; `?stream=1` returns SSE tokens for the UI |
+| 21 | Prediction scoring | Flat 10 points per correct bucket; picks lock at the over's first ball; settled at over end; any not-yet-started over of the current edition can be predicted (decision 71) |
+| 22 | Chat moderation | Local filter only on send (instant). Report → first report triggers one LLM review, verdict cached per message, 5 reports/min per fan, `chat_retract` to all if flagged |
+| 23 | Big gaps | WS backlog capped at 5,000 balls; beyond that `backlog_truncated {fromSeq,toSeq}` and older balls via cacheable REST |
+| 24 | No `since` | `snapshot` + last 12 balls, then live |
+| 25 | Lifecycle order | Every ball carries `editionId`; `editionStart` / `inningsEnd` flags on the ball itself; `match_reset` only drives UI animation |
+| 26 | Latency metric | A (tick → hub publish) + B (hub → phone, RTT/2 on hub clock) + C (receive → paint, phone clock); 1-in-20 sampling; HDR histograms → `/status` + `/metrics` |
+| 27 | First paint (new visitor) | Static app shell (CDN + service worker) with skeleton; score fills in when WS `snapshot` arrives |
+| 28 | IndexedDB retention | Per match: current + previous edition, ≤3,000 balls; evict matches unopened 7 days; `navigator.storage.persist()` |
+| 29 | Offline | Read-only scorecard, feed, commentary, last leaderboard from IndexedDB + banner; actions disabled |
+| 30 | Push | Web Push (VAPID) sent only by the API (`web-push`); tap-to-enable toggle per match → `POST /api/push/subscribe`; dead subscriptions pruned on 404/410; service worker skips showing if that match is already on screen; iOS needs Home Screen install (16.4+). See decisions 66–68 |
+| 31 | Voice Ask | Web Speech API on device; fallback: record clip → Groq Whisper |
+| 32 | `/simulate` | Admin control panel: start / pause / resume / speed / reset / inject (force wicket, six, innings end); `demo` limits in decision 52 |
+| 33 | Ops | In-app `/status` page + Prometheus `/metrics` |
+| 34 | Build order | Contract-first vertical slice (section 13) |
+| 38 | Load test | k6 WebSocket load test with a **smaller target (~1,000 sockets across hub A + hub B) run directly against Render**; reports ball-delivery p50/p99 and failed connections. (Replaces the round-1 "10k sockets" target.) |
+| 39 | Domain | ~~Subdomain of sanju26.in~~ — superseded by decision 49 (no custom domain) |
+| 40 | Match screen | Sticky mini scoreboard (score, overs, run rate, batters, bowler, last 6 balls) + swipeable tabs: Live, Scorecard, Predict, Chat, Ask |
+| 41 | Home live scores | One `lobby` socket (`/ws?matchId=lobby`) with a compact score line per match after each ball; switch to the match socket when a match opens |
+| 42 | UI stack | Tailwind + shadcn/ui, **light theme by default** with a dark toggle; light Motion animations (boundary flash, wicket shake) |
+| 43 | Emoji reactions | 🔥 😱 👏 per ball; each hub sums taps in memory and broadcasts totals to its fans every 1 s; hubs exchange counts over Upstash at most every 5 s and only while reactions are flowing (≤ ~35K commands/day worst case) |
+| 44 | Ask chips | 3–4 suggestion chips that change with match state; most answered by the no-LLM fast path |
+| 45 | Chat feel | Text + emoji, no images; last 50 messages, older on scroll; auto slow mode up to 1 msg/10 s per fan during spikes; one-tap quick chips ("SIXXX 🔥", "OUT!") |
+| 46 | LLM load spreading | Summaries and Ask go through several Groq models, then several free Gemini Flash models, then template; LLM highlight commentary only for wickets. Governor tracks each provider/model separately |
+| 47 | Router | **Cloudflare Worker** replaces Caddy: routes `/api/*` → API and `/ws` → hub A or B (random pick, fallback to the other on failure). Free: 100K requests/day; a WebSocket counts once at open. Render services drop to 3 (API, hub A, hub B ≈ 504 h/week) |
+| 48 | Keep awake | Pinger all week (Sanju's call). Risk accepted: Render's acceptable-use policy bans "circumventing usage restrictions" |
+| 49 | Custom domain | **Dropped.** sanju26.in DNS stays where it is; no Cloudflare CDN/edge cache. Supersedes decisions 36 and 39. App on `*.vercel.app`; Worker on `*.workers.dev` (confirmed; no edge caching on workers.dev) |
+| 50 | Extras | Wides and no-balls at ~1 in 25 deliveries; `seq` counts every delivery, over display counts legal balls; free hit after a no-ball; prediction buckets include extras |
+| 51 | Ball interval | **2.5 s** (0.5 s margin under the 3 s rule); T20 loop ≈ 11 min. Updates decision 10's timings |
+| 52 | Demo controls | `demo` cannot be paused or slowed below 1 ball/3 s (only speed up, inject, reset); other matches allow all controls |
+| 53 | Teams | 6 fictional city-themed franchises (e.g. "Pune Pythons", "Kochi Krakens"), 11 generated players each; admins can rename |
+| 54 | Short over | Over cut short by all out / chase won → predictions **void**, no points, shown "Over not completed" |
+| 55 | Change pick | Unlimited changes until lock; last pick counts (upsert on unique `(user, edition, innings, over)`) |
+| 56 | Leaderboards | **This match** (current edition, default) + **This week** (`?scope=week`, all editions of that match during the hackathon week) |
+| 57 | Crowd split | Revealed once at lock, bundled into the lock message (no extra Upstash commands) |
+| 58 | Password hashing | **bcrypt cost 10** (light on Render's 0.1 CPU / 512 MB) |
+| 59 | Bot signups | No CAPTCHA (would break scripted signup); 5 signups per IP per hour; disposable email domains blocked; per-account limits on chat, predict, Ask |
+| 60 | Admin | Admin account seeded at deploy from `ADMIN_EMAIL` + `ADMIN_PASSWORD`; signups using an admin email refused |
+| 61 | Limits (looser) | Ask 10/min and 100/day per user (fast-path answers don't count); max 50 WebSockets per IP; `LOADTEST_KEY` bypasses the per-IP cap |
+| 62 | TDD | Tests first for engine, predictions and the contract; UI components tested after |
+| 63 | Live LLM in tests | Local fake provider always (can simulate 429/timeouts); opt-in `pnpm test:live` makes 3 real calls (Groq, Gemini, Whisper), never automatic |
+| 64 | CI | GitHub Actions: unit, determinism, contract, chaos on every push (Redis + Postgres service containers); Playwright on PRs |
+| 65 | Prod smoke | Run by hand before judging (no scheduled job) against the live `workers.dev` URL |
+| 66 | Follow for push | API follows (ticks) any match with ≥1 active push subscription, even with no viewers (clock calculation only, no LLM) |
+| 67 | Push anti-spam | Same notification `tag` (new replaces old); max one buzz per fan per 3 min, events in between folded into the next ("3 wickets and 2 sixes in 3 min! PUN 120/6"); subscription expires after 1 h with "Tap to keep alerts on" |
+| 68 | Push events | **Everything:** wickets, sixes, 50s/100s, innings end (links to AI summary, generated on open). All folded by the 3-min cap |
+| 69 | LLM commentary scope | Wickets only (resolves conflict between decisions 17 and 46) |
+| 70 | REST cap | `GET /balls?since=` returns at most 5,000 balls plus `truncated: true, nextSince` when cut; re-seed `demo`'s epoch shortly before judging so `since=0` is complete. Small contract risk accepted. Re-seeding is a one-off fresh start that does reset `seq` (exception to decision 11): `snapshot` carries an `epochId`, and clients wipe their IndexedDB copy of that match when it changes |
+| 71 | Prediction window | Accept any over in the current edition that hasn't started; started/finished overs → 409. `over` is 1-based as displayed (1–20). Lock and settlement unchanged |
+| 72 | Guest reactions | Guests may react; 1 reaction/s per socket |
+| 73 | Local infra | No Docker on the dev PC. Redis + Postgres run as containers on Sanju's **other Windows machine on the same LAN**, driven from the dev PC with the Docker CLI over an SSH context (`docker context create devbox --docker host=ssh://<user>@<devbox>`), so `docker compose up` here starts them there. API, hubs and web run as local Node processes; kill-a-hub = stop a local hub process. Devbox needs Windows OpenSSH Server on, Docker Desktop running under the same user, a fixed address (hostname or DHCP reservation), firewall open for 6379/5432 on the Private profile only, passwords on both. Fallback if the SSH context misbehaves on Windows: start the containers there by hand and point `.env` at the devbox. CI still uses service containers |
+| 74 | Node version | **Node 26 LTS** pinned in `.nvmrc`, `engines` and Render; fall back to Node 24 only if uWebSockets.js lacks Node 26 binaries (uWS installs from its GitHub tag, not npm) |
+| 75 | Git workflow | Short-lived branch per milestone (e.g. `m2-engine`), PR into `main` with CI required, squash merge, Conventional Commits; `main` always deployable (it auto-deploys) |
+| 76 | Lint / format | Biome (lint + format) with a lefthook pre-commit hook on changed files |
+| — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup; Render deploys from `render.yaml` on push to `main`, Vercel via Git integration, Worker via a `wrangler` GitHub Action; Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
+| 35 | Ball persistence | Save **every** ball: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free) |
+| 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
+| 37 | Upstash budget | `/status` shows commands used (Upstash usage API); at 80% LLM caches and presence stop using Upstash; at 95% chat falls back to per-hub only |
+
+## 4. Topology
+```
+ Phone (Next.js PWA from Vercel CDN, service worker, IndexedDB)
+    │ HTTPS /api/*                     │ WSS /ws
+    ▼                                  ▼
+ Cloudflare Worker on krikbuzz.<account>.workers.dev (one base URL, TLS, path routing,
+ random hub pick with fallback; reaches Render services via their public URLs)
+    │                                  │
+ API on Render (Fastify)             Hub A / Hub B on Render (uWebSockets.js)
+  - auth, REST, Ask, chat, predict     - each runs the deterministic ball generator
+  - only LLM caller                    - fans out balls to its own sockets
+  - settles predictions                - ring buffer of recent balls
+  - writes Supabase                    - subscribes to Upstash pub/sub for events
+    │            │                                   ▲
+    │            └──── publish events ──► Upstash (pub/sub, checkpoints, timeline,
+    │                                     LLM caches, governor counters, presence)
+    └──► Supabase Postgres (users, balls, predictions, chat, summaries, push subs)
+    └──► Groq → Groq fallback → Gemini → template
+```
+
+## 5. Deterministic, clock-driven simulation
+- `seq = floor((now − epoch) / interval)` for each match. Ball `seq` = `gen(seed, seq, stateBefore)` using a seeded
+  PRNG, so the same inputs always give the same ball.
+- **Nothing has to run while nobody watches.** When a fan connects after 3 idle hours, the generator folds forward
+  from the nearest checkpoint (thousands of balls in a few ms) and lands on exactly the ball that would have
+  happened had it been running all along.
+- **Checkpoints:** score state at each edition start, kept in memory and in Upstash (~110 writes/day).
+- **Admin overrides** (pause, speed, inject, reset) are stored as a timeline of segments + per-seq overrides
+  (Supabase + Upstash). Overrides are announced over pub/sub at least 2 balls ahead with a target `seq`, so both
+  hubs apply them on the same ball.
+- **Replay for any `since`** is regenerated on demand, identical for every fan and every hub.
+- Both hubs tick from server clocks (NTP-synced). A hub that wakes or restarts recomputes the current ball from the
+  clock, so a restart never loses or repeats balls.
+
+### 5a. Engine internals
+- **Counter-based randomness:** each draw = `hash(matchSeed, seq, drawNo)`, so an override changes only what follows
+  from the new state, never later balls' random numbers.
+- **Outcome table** per delivery: dot, 1, 2, 3, 4, 6, wide, no-ball, wicket (bowled, caught, LBW, run out), shifted by
+  batter vs bowler ratings, phase (powerplay 1–6, middle 7–15, death 16–20), chase pressure (required rate, wickets
+  in hand) and whether the batter is set (≥15 balls faced).
+- **Rules:** strike rotates on odd runs and at over end; bowler max 4 overs, never consecutive; chase ends when the
+  target is reached; all out ends an innings; toss at each edition start; free hit after no-ball.
+- **Calibration:** average first innings ≈ 160–170 runs, 6–7 wickets, ~18 boundaries; a seeded 1,000-match test
+  checks the averages.
+- **No gaps:** innings 2 and the next edition start on the very next tick (at least one ball every 3 s); the UI shows
+  an "innings break" card as a visual transition only.
+- **Fast-forward:** every edition's start `seq` is stored, so jumping to "now" folds at most one edition (~260
+  deliveries, well under 1 ms).
+
+## 6. One ball, end to end
+1. Hub timer fires at the tick for `seq`.
+2. Hub runs `gen` → ball JSON (with template commentary and lifecycle flags), serialises it **once**, appends to
+   its ring buffer, `app.publish('m:'+id, buf)` (uWS native fan-out).
+3. API runs the same generator to drive side effects: prediction windows and settlement, ball persistence, push,
+   and (only for watched balls) LLM commentary and innings summaries. It ticks a match while it has viewers
+   (presence in Upstash) or active push subscriptions (decision 66); because balls are persisted (decision 35) it
+   also back-fills any balls written while it wasn't ticking. If presence is cut by the Upstash budget rule
+   (decision 37), the API simply ticks every match all the time (cheap) and treats them as unwatched.
+4. API publishes results (`commentary`, `leaderboard`, `innings_summary`, …) to Upstash `ev:{matchId}`; both hubs
+   forward them to their sockets.
+
+### 6a. Predictions flow
+- Fans can predict any not-yet-started over of the current edition; the UI highlights the next over (window
+  carries across innings boundaries). `over` is 1-based.
+- Lock = scheduled time of that over's first ball (known in advance from the clock); later requests → 409; UI
+  countdown ring. The lock message carries the crowd split.
+- Settlement at the over's last legal ball: API awards 10 points per correct pick in one SQL statement, refreshes the
+  leaderboard cache, publishes one `prediction_result`. Short overs are voided.
+- Lazy catch-up: reading a leaderboard first settles any finished-but-unsettled overs (balls are regenerable).
+- Ties: shared rank (1, 2, 2, 4); within a tie, whoever reached the score first is listed first.
+
+## 7. WebSocket protocol (`packages/contracts`)
+Server → client (all JSON with `type`):
+- `ball` `{seq, editionId, innings, over, ball, runs, extras, wicket?, batter, bowler, score, commentary, editionStart?, inningsEnd?, hubTs}` — contract message
+- `snapshot`, `commentary {seq, text}`, `chat`, `chat_retract`, `slow_mode {seconds}`, `leaderboard`,
+  `prediction_window {innings, over, open, locksAtSeq, crowdSplit?}`, `prediction_result`, `reactions {seq, counts}`,
+  `innings_summary`, `match_reset`, `backlog_truncated`, `ping`
+- Lobby socket (`matchId=lobby`): `lobby {matches: [{id, score, overs, status}]}` after each ball
+Client → server: `pong`, `ack {seq, paintMs}` (sampled sockets only), `react {seq, emoji}`. Writes (chat, predict,
+ask) go over REST.
+
+## 8. Catch-up and reconnect (no missed ball)
+- `/ws?matchId=demo&since=N`: hub subscribes the socket first and queues live messages, sends `snapshot`, sends
+  backlog `seq > N` from the ring buffer or regenerated by the generator, then flushes the queue. The client drops
+  duplicates by `seq`, so delivery is ordered and gap-free.
+- Backlog over 5,000 balls → `backlog_truncated`, older range fetched via REST only if the fan scrolls back.
+- REST `GET /balls?since=` uses the same 5,000 cap, adding `truncated: true, nextSince` when cut (decision 70).
+- No `since` → `snapshot` + last 12 balls.
+- Client gap detection: `msg.seq > lastSeq + 1` → `GET /balls?since=lastSeq` and patch.
+- Slow consumer: buffered > 1 MB → close 4008; client reconnects with `since`.
+- Ping every 20 s; reconnect with exponential backoff + full jitter (cap 10 s); immediate retry on `online` /
+  `visibilitychange`.
+- Hub dies → the Worker sends reconnects to the other hub → `since` replay.
+
+## 9. Caching layers
+| Layer | Holds | Policy |
+|---|---|---|
+| Service worker (Serwist) | app shell, JS/CSS, fonts, icons | precache; hashed assets cached forever |
+| IndexedDB (Dexie) | ball log, last state, chat tail, last leaderboard, commentary | written on every message; instant paint on open; supplies `since` |
+| In-memory store (Zustand) | live view | memory only |
+| Vercel CDN | static app shell | immutable assets |
+| Hub memory | ring buffer of recent balls per match; generator checkpoints | regenerate on miss |
+| API memory + singleflight | match list, leaderboard top 50, state | 1 s TTL; concurrent misses share one fetch |
+| Upstash | checkpoints, timeline, LLM answers, moderation verdicts, governor counters, presence | versioned keys (`editionId` / `seq`), TTLs |
+| Supabase | system of record | written behind; never on the hot path |
+| Ask fast path | "score?", "who's batting?", "run rate?" | rule matcher answers from state, no LLM |
+
+Rules: versioned keys instead of invalidation; the client requests aligned closed ball pages
+(`since=4100&until=4200`) so responses are immutable and cached by the browser and service worker (there is no edge
+cache on workers.dev); user-specific responses are `private`; ETags on
+leaderboard and match list.
+
+## 10. LLM layer and budget governor
+- **Governor:** a gatekeeper before every LLM call. It checks per-minute and per-day counters for the provider/model
+  (Upstash). Budget left → call. None left → next provider in the chain, then template; never an error to the user.
+- **Chain:** primary Groq model → fallback Groq model(s) → Gemini free tier → template.
+- **Only when watched:** LLM work runs only for balls/innings that had viewers, or innings opened later (lazy, cached).
+- Every call: 3 s timeout, 1 retry, circuit breaker (429 opens it for `retry-after`).
+- Ask context = state + last 30 balls + innings summaries; cache key `(match, floor(seq/6), normalised question)`.
+- Innings summary (G2): JSON `{summary, highlights[3]}` → Supabase + Upstash → `innings_summary` event; template
+  summary from stats as last fallback.
+- Report review: first report → classifier → verdict cached → `chat_retract` if flagged.
+- Voice: Web Speech API; fallback uploads ≤15 s audio to `/api/matches/:id/ask/voice` → Groq Whisper → Ask.
+- Groq limits: possibly as low as 10 RPM / 100 RPD per model (section 14a); verify on the real key.
+
+## 11. Data model
+**Supabase (Postgres)**
+- `users(id, email unique, name, password_hash, role, created_at)`
+- `matches(id text pk, title, team_a, team_b, seed, epoch, interval_ms)`; `editions(id, match_id, n, start_seq, end_seq)`
+- `timeline(match_id, from_seq, kind, payload)` — admin overrides and speed/pause segments
+- `balls(match_id, seq, edition_id, innings, over, ball, payload jsonb)` — pk `(match_id, seq)`
+- `predictions(user_id, edition_id, innings, over, bucket, points)` — unique `(user_id, edition_id, innings, over)`
+- `chat_messages(id, match_id, user_id, text, status)`; `chat_reports(message_id, user_id)`
+- `innings_summaries(edition_id, innings, summary, highlights jsonb, provider)`; `push_subscriptions(user_id, match_id, endpoint, keys)`
+
+**Upstash keys**
+| Key | Purpose |
+|---|---|
+| `ev:{matchId}` (pub/sub channel) | non-ball events to both hubs |
+| `cp:{matchId}:{editionId}` | generator checkpoint |
+| `tl:{matchId}` | cached override timeline |
+| `presence:{matchId}` | whether any hub has viewers (set on 0↔1 transitions only) |
+| `llm:ask:…`, `llm:review:{msgId}`, `llm:sum:{editionId}:{innings}` | LLM caches |
+| `gov:{provider}:{model}:rpm/rpd` | governor counters |
+Rate limits run in-process per instance (no Upstash cost).
+
+## 11a. Security
+- Secrets only in Render / Worker env vars (JWT secret shared by API and hubs; LLM, Upstash, Supabase, VAPID keys).
+- Worker adds `X-Edge-Key`; Render services reject requests without it, except `/api/health` for the pinger.
+- CORS: REST only from the `vercel.app` origin; WS checks `Origin` but allows a missing one (scripted tests).
+- zod on every input; Drizzle parameterised SQL; React escaping; chat ≤280 chars, Ask ≤300 chars; client WS
+  messages ≤1 KB and only `pong`, `ack`, reactions accepted.
+- Ask: system prompt confined to cricket and this match's data, no tools, answers ≤300 tokens.
+- Passwords bcrypt cost 10; admin seeded from env; signups with admin emails refused; 5 signups/IP/hour;
+  disposable email domains blocked; Ask 10/min + 100/day per user; 50 WebSockets per IP (`LOADTEST_KEY` bypass).
+- Client IP for limits comes from the Worker's `CF-Connecting-IP`, trusted only alongside a valid `X-Edge-Key`.
+
+## 12. Failure modes
+| Failure | Behaviour |
+|---|---|
+| Hub crash / restart | fans reconnect to the other hub with `since`; restarted hub recomputes from the clock |
+| Render service asleep | pinger prevents it during hackathon week; otherwise ~1 min wake-up |
+| Upstash unreachable or budget near limit | balls unaffected (computed locally); chat/events degrade; monitor usage |
+| Supabase down | live balls unaffected; writes retried; signup/login degrade |
+| LLM 429 / timeout | next provider in chain → template; UI never shows an LLM error |
+| Phone offline | read-only from IndexedDB; reconnect with `since` on `online` |
+
+## 13. Repo layout and milestones
+pnpm + Turborepo monorepo:
+- `apps/web` (Next.js PWA), `apps/api` (Fastify), `apps/hub` (uWS)
+- `packages/contracts` (zod REST + WS schemas), `packages/engine` (deterministic generator, scoring rules),
+  `packages/core` (Upstash helpers, governor, LLM chain), `packages/db` (Drizzle schema + migrations)
+- `infra/` (`docker-compose.yml` with Redis + Postgres only, run on the devbox via the SSH Docker context — decision 73; `render.yaml`; k6 scripts). API, 2 hubs and a small local stand-in for the Worker run as local Node processes (`pnpm dev`)
+- `apps/router` (Cloudflare Worker: path routing + hub fallback, deployed with `wrangler`)
+
+Milestones:
+1. Monorepo, contracts, db, Docker Compose.
+2. Deterministic engine + hub + ring buffer; contract and catch-up tests green.
+3. Auth, matches, `GET /balls?since`, `/health`, admin `/simulate` with timeline overrides.
+4. Next.js scoreboard, ball feed, IndexedDB, reconnect client.
+5. Predictions, settlement, leaderboard.
+6. Chat and reports.
+7. LLM: commentary, Ask (+ SSE, fast path), innings summaries, governor, provider chain.
+8. PWA offline, push notifications, voice Ask.
+9. Second hub, kill-a-hub test, `/status`, `/metrics`, load test.
+10. Deploy to Render + Vercel; smoke-test the contract in production.
+
+## 14. Testing strategy
+| Layer | Tool | Proves | Runs |
+|---|---|---|---|
+| Unit | Vitest | engine rules, scoring calibration (1,000 seeded matches), settlement incl. void overs, governor + LLM chain, rate limiters | every save |
+| Determinism | Vitest | byte-identical balls across engine instances incl. overrides; fake clock jumps 3 h and matches continuous generation | every push |
+| Contract | Vitest + raw `ws` + `fetch` | every required endpoint and WS behaviour exactly as graders call them | every push (Docker Compose) |
+| Chaos | Vitest + Docker | kill a hub → contiguous seq; Upstash down → balls continue, chat degrades; LLM 429 → template, no errors | every push |
+| E2E | Playwright (mobile viewport) | live scoreboard, offline from IndexedDB, reconnect after airplane mode, predict/chat/Ask | pull requests |
+| Load | k6 | ~1,000 sockets across both hubs on Render: delivery p50/p99, failed connections | by hand before demo |
+| Prod smoke | script | health, signup, balls since, 10 s WS gap check against `workers.dev` | by hand before judging |
+Enablers: injectable clock (`now()`) in the engine; fake LLM provider by default; `pnpm test:live` opt-in.
+
+## 14b. Verification checklist
+- Vitest contract suite with a raw `ws` client against Docker Compose: every required endpoint, `type:"ball"` with
+  increasing integer `seq`, gap-free `since` replay, admin-only `/simulate` (403 otherwise), prediction lock and
+  settlement, Ask returns `{answer}`.
+- Determinism test: two hub processes produce byte-identical balls for the same `seq` range, including after overrides.
+- Idle test: stop all traffic, advance clock 3 h, connect → ball equals what continuous generation would give.
+- Kill-a-hub: kill hub A mid-stream; client sees contiguous `seq`.
+- Governor test: set limits to 5/day, confirm the chain falls through to Gemini then template with no errors.
+- Lighthouse PWA audit; DevTools offline + Slow 4G scorecard check.
+
+## 14a. Verified free-tier facts (checked 2026-12-25, official docs unless noted)
+- **Groq:** rate-limit page table shows **10 RPM / 100 RPD** per text model (gpt-oss-120b, gpt-oss-20b, qwen3.8-27b;
+  8K TPM, 200K TPD) and Whisper 10 RPM / 100 RPD; unclear whether that table is the free or Developer plan.
+  **Unverified — check `console.groq.com/settings/limits` on the real key.** If 100/day is right, the Groq → Groq →
+  Gemini chain is essential, not a nice-to-have.
+- **Gemini:** several Flash / Flash-Lite models are free; per-project limits shown only in AI Studio (reset at midnight
+  Pacific). India is supported. Numbers unverified.
+- **Render free:** 0.1 CPU, 512 MB, single instance, may restart any time; sleeps after 15 min idle (~1 min wake);
+  750 h/month then suspended. **Free services cannot receive private-network traffic** → the Worker reaches hubs and
+  API via their public URLs. 750 h is per calendar month: keep services suspended during development so the
+  hackathon week has its ~504 h. WebSocket messages count as activity. Keep-alive pinging is a grey area under the
+  acceptable-use policy ("circumventing usage restrictions").
+- **Supabase free:** 500 MB DB, pauses after 7 days inactivity; direct connections IPv6-only → use the **pooler**
+  (IPv4); transaction mode (6543) has no prepared statements (Drizzle + postgres.js with `prepare: false`).
+  Singapore available.
+- **Upstash free:** 500K commands/month, 10K commands/s, 250 MB, 10 GB bandwidth/month; over the limit commands
+  **error** (no bill without a card). **How pub/sub deliveries are counted is undocumented** → measure with a test
+  database in milestone 1.
+- **Cloudflare free:** WebSockets proxied, no max duration but idle connections close (our 20 s heartbeat covers it);
+  connections drop on Cloudflare restarts (client reconnect covers it). A custom domain would need the whole
+  sanju26.in DNS on Cloudflare — declined, so we use `workers.dev` (no edge cache there).
+- **Supabase storage check:** at 2.5 s/ball, 3 matches × ~34,500 deliveries/day × 7 days ≈ 725K ball rows ≈ 250–300 MB
+  with indexes — fits 500 MB, but chat and other tables share it; keep `payload` compact.
+
+## 15. Open questions (to discuss next)
+1. ~~Ball persistence~~ → decision 35.
+2. ~~Load test target~~ → decision 38.
+3. ~~Cloudflare / domain~~ → decisions 47 and 49 (36 and 39 superseded).
+4. ~~Upstash budget~~ → decision 37.
+5. **Verify free limits:** Groq, Gemini, Upstash, Supabase, Render (all unverified numbers above).
+6. ~~Caddy hop~~ → Caddy dropped; Worker → Render public URLs (measure the hop in the load test).
+7. **Upstash pub/sub counting:** measure on a throwaway database in milestone 1.
+8. **Real Groq / Gemini limits:** read from the actual keys before milestone 7.
