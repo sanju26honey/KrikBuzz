@@ -1,4 +1,4 @@
-import type { Ball, Wicket } from '@krikbuzz/contracts';
+import type { Ball, InjectKind, Wicket } from '@krikbuzz/contracts';
 import { commentaryLine } from './commentary.js';
 import type { MatchConfig } from './matches.js';
 import { outcome, type Outcome } from './outcome.js';
@@ -17,6 +17,19 @@ import {
 
 /** A ball as the engine makes it; the hub stamps `hubTs` when it publishes. */
 export type EngineBall = Omit<Ball, 'hubTs'>;
+
+/** Admin changes to one delivery. */
+export interface Override {
+  /** This delivery starts a new edition. */
+  reset?: boolean;
+  inject?: InjectKind;
+}
+
+function injected(o: Outcome, inject: InjectKind | undefined, freeHit: boolean): Outcome {
+  if (inject === 'six') return { runs: 6, extras: 0 };
+  if (inject === 'wicket') return { runs: 0, extras: 0, wicket: freeHit ? 'runout' : 'bowled' };
+  return o;
+}
 
 export const editionId = (config: MatchConfig, n: number): string => `${config.id}:${config.epochId}:${n}`;
 
@@ -51,15 +64,17 @@ export function deliver(
   config: MatchConfig,
   state: EditionState,
   seq: number,
+  override: Override = {},
 ): { ball: EngineBall; state: EditionState } {
   let s = state;
-  if (s.inningsOver) {
+  if (override.reset && s.startSeq !== seq) s = newEdition(config, s.n + 1, seq);
+  else if (s.inningsOver) {
     if (s.innings === 1) startSecondInnings(s);
     else s = newEdition(config, s.n + 1, seq);
   }
   if (s.bowler === -1) s.bowler = chooseBowler(config.seed, seq, s);
 
-  const o = outcome(config.seed, seq, s);
+  const o = injected(outcome(config.seed, seq, s), override.inject, s.freeHit);
   const batting = battingTeam(s);
   const bowling = bowlingTeam(s);
   const batterName = batting.players[s.striker]?.name ?? '';
@@ -113,7 +128,10 @@ export function deliver(
 
   const target = targetOf(s);
   s.inningsOver =
-    s.wickets >= 10 || s.legalBalls >= MAX_LEGAL_BALLS || (target !== undefined && s.runs >= target);
+    override.inject === 'innings_end' ||
+    s.wickets >= 10 ||
+    s.legalBalls >= MAX_LEGAL_BALLS ||
+    (target !== undefined && s.runs >= target);
 
   if (legal && s.legalBalls % 6 === 0) {
     swapStrike(s);

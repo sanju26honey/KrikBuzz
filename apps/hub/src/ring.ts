@@ -10,6 +10,13 @@ export class RingBuffer {
     this.slots[seq % this.capacity] = { seq, json };
   }
 
+  /** Forgets every ball from `seq` on. */
+  clearFrom(seq: number): void {
+    this.slots.forEach((slot, i) => {
+      if (slot && slot.seq >= seq) this.slots[i] = undefined;
+    });
+  }
+
   get(seq: number): string | undefined {
     const slot = this.slots[seq % this.capacity];
     return slot?.seq === seq ? slot.json : undefined;

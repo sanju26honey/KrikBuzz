@@ -1,5 +1,6 @@
-import type { MatchState } from '@krikbuzz/contracts';
-import { deliver, editionId, type EngineBall } from './delivery.js';
+import type { MatchState, TimelineEntry } from '@krikbuzz/contracts';
+import { Clock } from './clock.js';
+import { deliver, editionId, type EngineBall, type Override } from './delivery.js';
 import type { MatchConfig } from './matches.js';
 import { battingTeam, bowlingTeam, type EditionState, newEdition, score } from './state.js';
 
@@ -13,17 +14,59 @@ export class MatchEngine {
   /** Where the last generation stopped, so live ticking costs one delivery. */
   private cursor: { next: number; state: EditionState };
 
+  private clock: Clock;
+  private timeline: readonly TimelineEntry[] = [];
+  private overrides = new Map<number, Override>();
+
   constructor(readonly config: MatchConfig) {
+    this.clock = new Clock(config.epochMs, config.intervalMs);
     this.cursor = { next: 0, state: newEdition(config, 1, 0) };
   }
 
   /** The delivery due at `now`, or -1 before the epoch. */
   seqAt(now: number): number {
-    return Math.max(-1, Math.floor((now - this.config.epochMs) / this.config.intervalMs));
+    return this.clock.seqAt(now);
   }
 
+  /** When `seq` is due; Infinity while the match is paused before it. */
   timeOf(seq: number): number {
-    return this.config.epochMs + seq * this.config.intervalMs;
+    return this.clock.timeOf(seq);
+  }
+
+  intervalAt(seq: number): number {
+    return this.clock.intervalAt(seq);
+  }
+
+  /**
+   * Replaces the admin overrides. Returns the first `seq` whose ball or timing may have changed, so callers can
+   * drop what they cached from there on; undefined when nothing changed.
+   */
+  setTimeline(entries: readonly TimelineEntry[]): number | undefined {
+    const next = [...entries].sort((a, b) => a.fromSeq - b.fromSeq);
+    const same = (a?: TimelineEntry, b?: TimelineEntry) => JSON.stringify(a) === JSON.stringify(b);
+    let i = 0;
+    while (i < next.length && same(next[i], this.timeline[i])) i++;
+    if (i === next.length && i === this.timeline.length) return undefined;
+    const changedFrom = Math.min(next[i]?.fromSeq ?? Infinity, this.timeline[i]?.fromSeq ?? Infinity);
+
+    this.timeline = next;
+    this.clock = new Clock(this.config.epochMs, this.config.intervalMs, next);
+    this.overrides = new Map();
+    for (const entry of next) {
+      if (entry.kind !== 'reset' && entry.kind !== 'inject') continue;
+      const override = this.overrides.get(entry.fromSeq) ?? {};
+      this.overrides.set(entry.fromSeq, {
+        ...override,
+        ...(entry.kind === 'reset' ? { reset: true } : { inject: entry.inject }),
+      });
+    }
+
+    while (this.starts.length > 1 && (this.starts.at(-1) ?? 0) >= changedFrom) this.starts.pop();
+    if (this.cursor.next > changedFrom) {
+      const start = this.starts.at(-1) ?? 0;
+      this.cursor = { next: start, state: newEdition(this.config, this.starts.length, start) };
+    }
+    return changedFrom;
   }
 
   /** Balls `from`..`to`, both inclusive. */
@@ -67,7 +110,7 @@ export class MatchEngine {
         : { bowler: { name: bowling.players[bowlerIndex]?.name ?? '', ...bowlerLine } }),
       recent: [...s.recent],
       freeHitNext: s.freeHit,
-      status: s.inningsOver ? 'innings_break' : 'live',
+      status: this.timeOf(seq + 1) === Infinity ? 'paused' : s.inningsOver ? 'innings_break' : 'live',
     };
   }
 
@@ -86,7 +129,7 @@ export class MatchEngine {
 
   private step(): EngineBall {
     const seq = this.cursor.next;
-    const { ball, state } = deliver(this.config, this.cursor.state, seq);
+    const { ball, state } = deliver(this.config, this.cursor.state, seq, this.overrides.get(seq));
     if (state.startSeq === seq) this.starts[state.n - 1] = seq;
     this.cursor = { next: seq + 1, state };
     return ball;
