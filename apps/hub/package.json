@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@krikbuzz/contracts": "workspace:*",
+    "@krikbuzz/core": "workspace:*",
     "@krikbuzz/engine": "workspace:*",
     "uWebSockets.js": "github:uNetworking/uWebSockets.js#v20.72.0",
     "zod": "^4.6.7"

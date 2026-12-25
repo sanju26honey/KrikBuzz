@@ -1,3 +1,4 @@
+import type { TimelineEntry } from '@krikbuzz/contracts';
 import { MatchEngine, type MatchConfig } from '@krikbuzz/engine';
 import { RingBuffer } from './ring.js';
 
@@ -13,6 +14,14 @@ export class MatchFeed {
     this.head = this.engine.seqAt(now);
     // Folds forward from the epoch now, so the first fan does not wait for it.
     this.engine.stateAt(this.head);
+  }
+
+  setTimeline(entries: readonly TimelineEntry[], now: number): void {
+    const changedFrom = this.engine.setTimeline(entries);
+    if (changedFrom === undefined) return;
+    this.ring.clearFrom(changedFrom);
+    // A hub that started on the plain clock may be ahead of a paused or slowed match.
+    this.head = Math.min(this.head, this.engine.seqAt(now));
   }
 
   /** Releases every delivery due by `now` and returns them serialised, oldest first. */

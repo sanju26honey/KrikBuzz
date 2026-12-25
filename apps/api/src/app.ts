@@ -1,0 +1,105 @@
+import { timingSafeEqual } from 'node:crypto';
+import cors from '@fastify/cors';
+import {
+  BallsQuery,
+  type ErrorCode,
+  type ErrorResponse,
+  LoginRequest,
+  MatchId,
+  SignupRequest,
+  SimulateRequest,
+} from '@krikbuzz/contracts';
+import Fastify, { type FastifyError, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { Auth } from './auth.js';
+import { ApiError } from './errors.js';
+import type { MatchService } from './match-service.js';
+import { RateLimiter } from './rate-limit.js';
+
+const HOUR_MS = 60 * 60 * 1000;
+const SIGNUPS_PER_HOUR = 5;
+
+export interface AppOptions {
+  auth: Auth;
+  matches: MatchService;
+  webOrigin?: string | undefined;
+  edgeKey?: string | undefined;
+  logger?: boolean;
+  now?: () => number;
+}
+
+const Params = z.object({ id: MatchId });
+
+function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new ApiError('bad_request', z.prettifyError(result.error));
+  return result.data;
+}
+
+function sameSecret(a: string, b: string): boolean {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+export async function buildApp(options: AppOptions) {
+  const { auth, matches, edgeKey } = options;
+  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
+  const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
+
+  if (options.webOrigin !== undefined) await app.register(cors, { origin: options.webOrigin });
+
+  if (edgeKey !== undefined) {
+    app.addHook('onRequest', (request, _reply, done) => {
+      const sent = request.headers['x-edge-key'];
+      // The pinger calls health directly.
+      const allowed =
+        request.routeOptions.url === '/api/health' || (typeof sent === 'string' && sameSecret(sent, edgeKey));
+      done(allowed ? undefined : new ApiError('forbidden', 'use the public address'));
+    });
+  }
+
+  /** The Worker's header is only trustworthy once the edge key has been checked. */
+  const clientIp = (request: FastifyRequest): string => {
+    const forwarded = request.headers['cf-connecting-ip'];
+    return edgeKey !== undefined && typeof forwarded === 'string' ? forwarded : request.ip;
+  };
+
+  app.setErrorHandler<FastifyError | ApiError>((error, request, reply) => {
+    const status = error.statusCode ?? 500;
+    let code: ErrorCode = status >= 500 ? 'internal' : 'bad_request';
+    if (error instanceof ApiError) code = error.code;
+    else if (status >= 500) request.log.error(error);
+    const message = code === 'internal' ? 'something went wrong' : error.message;
+    return reply.status(status).send({ error: { code, message } } satisfies ErrorResponse);
+  });
+  app.setNotFoundHandler((_request, reply) =>
+    reply
+      .status(404)
+      .send({ error: { code: 'not_found', message: 'no such route' } } satisfies ErrorResponse),
+  );
+
+  app.get('/api/health', () => ({ status: 'ok' }));
+
+  app.post('/api/auth/signup', (request) => {
+    const body = parse(SignupRequest, request.body);
+    if (!signups.take(clientIp(request))) {
+      throw new ApiError('rate_limited', 'too many signups from this address, try again later');
+    }
+    return auth.signup(body);
+  });
+  app.post('/api/auth/login', (request) => auth.login(parse(LoginRequest, request.body)));
+
+  app.get('/api/matches', () => ({ matches: matches.list() }));
+  app.get('/api/matches/:id/balls', (request) =>
+    matches.balls(parse(Params, request.params).id, parse(BallsQuery, request.query)),
+  );
+
+  app.post('/api/matches/:id/simulate', async (request) => {
+    const user = await auth.verify(request.headers.authorization);
+    if (user.role !== 'admin') throw new ApiError('forbidden', 'admins only');
+    const { id } = parse(Params, request.params);
+    return matches.simulate(id, parse(SimulateRequest, request.body), user.sub);
+  });
+
+  return app;
+}

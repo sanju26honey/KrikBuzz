@@ -45,6 +45,14 @@ jobs:
       - run: pnpm test
       - name: Migrations apply on real Postgres (twice; the second run is a no-op)
         run: pnpm db:migrate && pnpm db:migrate
+      - name: API boots against real Postgres and Redis
+        env:
+          JWT_SECRET: ci-only-secret-that-is-at-least-32-chars
+        run: |
+          node apps/api/dist/main.js &
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused http://localhost:8080/api/health
+          curl --silent --fail http://localhost:8080/api/matches > /dev/null
+          kill $!
       - name: Committed migrations match the schema
         run: |
           pnpm db:generate

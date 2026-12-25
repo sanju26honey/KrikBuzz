@@ -1,4 +1,11 @@
-import { LIMITS, LOBBY_ID, WS_CLOSE, type ServerMessage, type WsQuery } from '@krikbuzz/contracts';
+import {
+  LIMITS,
+  LOBBY_ID,
+  WS_CLOSE,
+  type ServerMessage,
+  type TimelineEntry,
+  type WsQuery,
+} from '@krikbuzz/contracts';
 import type { MatchConfig } from '@krikbuzz/engine';
 import { MatchFeed } from './feed.js';
 
@@ -29,6 +36,7 @@ export const SLOW_CONSUMER_BYTES = 1024 * 1024;
 /** Catch-up pauses above this much unsent data and resumes on drain. */
 export const BACKLOG_PAUSE_BYTES = 256 * 1024;
 const BACKLOG_BATCH = 100;
+const MAX_WAIT_MS = 1000;
 
 export const matchTopic = (matchId: string): string => `m:${matchId}`;
 
@@ -99,6 +107,11 @@ export class Hub {
     this.sessions.delete(client);
   }
 
+  /** Applies the admin overrides of a match; unknown matches are ignored. */
+  setTimeline(matchId: string, entries: readonly TimelineEntry[]): void {
+    this.feeds.get(matchId)?.setTimeline(entries, this.now());
+  }
+
   /** Releases whatever is due. Safe to call at any time. */
   tick(): void {
     const now = this.now();
@@ -134,7 +147,8 @@ export class Hub {
   msToNextTick(): number {
     const now = this.now();
     const waits = [...this.feeds.values()].map((f) => f.engine.timeOf(f.head + 1) - now);
-    return Math.max(1, Math.min(...waits));
+    // Capped so a paused match, or a timeline that just sped up, is noticed.
+    return Math.max(1, Math.min(MAX_WAIT_MS, ...waits));
   }
 
   ping(): void {

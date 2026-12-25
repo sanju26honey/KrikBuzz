@@ -14,7 +14,12 @@ Built by Sanju (sanju26.in)
 | `packages/db`        | Drizzle schema, committed SQL migrations, migrator with a Postgres advisory lock      |
 | `infra/`             | Docker Compose for local Redis + Postgres (runs on the devbox, see `infra/README.md`) |
 
-`apps/api`, `apps/web`, `apps/router` and `packages/core` arrive in later milestones.
+`apps/api` is the REST API (auth, matches, balls, admin simulate); `packages/core` carries admin overrides from
+it to the hubs over Redis. `apps/web` and `apps/router` arrive in later milestones.
+
+To run the API, copy `apps/api/.env.example` to `apps/api/.env`, start Postgres and Redis (`infra/README.md`),
+then `pnpm build` and `pnpm --filter @krikbuzz/api start`. Its integration test runs when `DATABASE_URL` and
+`REDIS_URL` are set.
 
 ## Getting started
 
