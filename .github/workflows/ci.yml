@@ -38,8 +38,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      # Build first: type-aware lint reads the other packages' types from their dist.
       - run: pnpm build
+      - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - name: Migrations apply on real Postgres (twice; the second run is a no-op)

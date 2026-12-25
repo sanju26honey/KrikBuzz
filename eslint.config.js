@@ -17,6 +17,14 @@ export default tseslint.config(
     },
   },
   {
+    files: ['**/test/**/*.ts'],
+    rules: {
+      // A missing element in a test should simply fail the test.
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
+    },
+  },
+  {
     files: ['**/*.js'],
     extends: [tseslint.configs.disableTypeChecked],
   },
