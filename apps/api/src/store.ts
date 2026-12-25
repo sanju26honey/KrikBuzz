@@ -1,4 +1,4 @@
-import type { Role, TimelineEntry } from '@krikbuzz/contracts';
+import type { PredictionBucket, Role, TimelineEntry } from '@krikbuzz/contracts';
 import type { MatchConfig } from '@krikbuzz/engine';
 
 export interface UserRecord {
@@ -11,6 +11,35 @@ export interface UserRecord {
 
 export type NewUser = Omit<UserRecord, 'id'>;
 
+export interface OverKey {
+  editionId: string;
+  innings: 1 | 2;
+  over: number;
+}
+
+export interface NewPrediction extends OverKey {
+  userId: string;
+  matchId: string;
+  bucket: PredictionBucket;
+}
+
+export interface PredictionRecord extends OverKey {
+  bucket: PredictionBucket;
+  points: number | null;
+  voided: boolean;
+  settledAt: Date | null;
+}
+
+/** An edition, or everything settled from a moment on. */
+export type LeaderboardFilter = { editionId: string } | { since: Date };
+
+export interface Standing {
+  userId: string;
+  name: string;
+  points: number;
+  correct: number;
+}
+
 /** Everything the API keeps in the database. */
 export interface Store {
   findUserByEmail(email: string): Promise<UserRecord | undefined>;
@@ -22,4 +51,19 @@ export interface Store {
   ensureMatch(config: MatchConfig): Promise<void>;
   loadTimeline(matchId: string, epochId: number): Promise<TimelineEntry[]>;
   appendTimeline(matchId: string, epochId: number, entry: TimelineEntry, userId: string): Promise<void>;
+  /** Adds the pick, or changes it while unsettled; false if that over is already settled. */
+  savePrediction(prediction: NewPrediction): Promise<boolean>;
+  /** A user's picks in one edition, in playing order. */
+  userPredictions(userId: string, editionId: string): Promise<PredictionRecord[]>;
+  /** Overs of a match that still have unsettled picks. */
+  unsettledOvers(matchId: string): Promise<OverKey[]>;
+  /** How many picked each bucket. */
+  overPicks(over: OverKey): Promise<Partial<Record<PredictionBucket, number>>>;
+  /**
+   * Scores the unsettled picks of an over: 10 points for `winner`, none for the rest; a null winner voids
+   * them. Returns how many were settled.
+   */
+  settleOver(over: OverKey, winner: PredictionBucket | null, settledAt: Date): Promise<number>;
+  /** Most points first, then whoever reached that score first. Void picks do not count. */
+  standings(matchId: string, filter: LeaderboardFilter, limit: number): Promise<Standing[]>;
 }

@@ -15,9 +15,16 @@ console.log(`hub listening on ${server.port}`);
 const stopTimelines =
   env.REDIS_URL === undefined
     ? undefined
-    : subscribeTimelines(env.REDIS_URL, matches, (matchId, entries) => {
-        server.hub.setTimeline(matchId, entries);
-      });
+    : subscribeTimelines(
+        env.REDIS_URL,
+        matches,
+        (matchId, entries) => {
+          server.hub.setTimeline(matchId, entries);
+        },
+        (matchId, message) => {
+          server.hub.forward(matchId, message);
+        },
+      );
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {

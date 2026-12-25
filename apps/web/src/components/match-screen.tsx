@@ -1,7 +1,13 @@
 'use client';
 
 import type { Ball } from '@krikbuzz/contracts';
-import { ArrowLeftIcon, BaseballIcon, ListNumbersIcon, WifiSlashIcon } from '@phosphor-icons/react';
+import {
+  ArrowLeftIcon,
+  BaseballIcon,
+  ListNumbersIcon,
+  TargetIcon,
+  WifiSlashIcon,
+} from '@phosphor-icons/react';
 import Link from 'next/link';
 import { type TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
@@ -13,6 +19,7 @@ import { ballEvent, oversText } from '@/lib/innings';
 import { createLiveMatch, type LiveState } from '@/lib/live-match';
 import { viewOf, type MatchView } from '@/lib/view';
 import { Feed } from './feed';
+import { Predict } from './predict';
 import { CompactScore, Scoreboard } from './scoreboard';
 import { Scorecard } from './scorecard';
 import { Settings, useAnnounceAll } from './settings';
@@ -20,6 +27,7 @@ import { Settings, useAnnounceAll } from './settings';
 const TABS = [
   { value: 'live', label: 'Live', Icon: BaseballIcon },
   { value: 'scorecard', label: 'Scorecard', Icon: ListNumbersIcon },
+  { value: 'predict', label: 'Predict', Icon: TargetIcon },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
@@ -127,8 +135,9 @@ export function MatchScreen({ matchId }: { matchId: string }) {
     const to = e.changedTouches[0];
     if (!from || !to) return;
     const dx = to.clientX - from.x;
-    if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(to.clientY - from.y))
-      show(dx < 0 ? 'scorecard' : 'live');
+    if (Math.abs(dx) <= 70 || Math.abs(dx) <= 2 * Math.abs(to.clientY - from.y)) return;
+    const next = TABS[TABS.findIndex((t) => t.value === tab) + (dx < 0 ? 1 : -1)];
+    if (next) show(next.value);
   };
 
   const panel = 'max-lg:data-[state=inactive]:hidden';
@@ -180,7 +189,7 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                 )}
                 <Announcer ball={view.feed[0]} />
                 <div
-                  className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6"
+                  className="lg:grid lg:grid-cols-3 lg:items-start lg:gap-6"
                   onTouchStart={onTouchStart}
                   onTouchEnd={onTouchEnd}
                 >
@@ -189,6 +198,9 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                   </TabsContent>
                   <TabsContent forceMount value="scorecard" className={panel}>
                     <Scorecard innings={view.scorecard} />
+                  </TabsContent>
+                  <TabsContent forceMount value="predict" className={panel}>
+                    <Predict state={state} />
                   </TabsContent>
                 </div>
               </>
@@ -207,7 +219,7 @@ export function MatchScreen({ matchId }: { matchId: string }) {
         aria-label="Match sections"
         className="bg-card fixed inset-x-0 bottom-0 z-30 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
-        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-2 gap-2 bg-transparent p-2">
+        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-3 gap-2 bg-transparent p-2">
           {TABS.map(({ value, label, Icon }) => (
             <TabsTrigger
               key={value}

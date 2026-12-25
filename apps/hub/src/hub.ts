@@ -112,6 +112,11 @@ export class Hub {
     this.feeds.get(matchId)?.setTimeline(entries, this.now());
   }
 
+  /** Passes a message from the API on to the match's live fans. */
+  forward(matchId: string, message: string): void {
+    if (this.feeds.has(matchId)) this.options.publish(matchTopic(matchId), message);
+  }
+
   /** Releases whatever is due. Safe to call at any time. */
   tick(): void {
     const now = this.now();

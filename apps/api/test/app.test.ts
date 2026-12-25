@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { Auth } from '../src/auth.js';
 import { MatchService } from '../src/match-service.js';
+import { PredictionService } from '../src/prediction-service.js';
 import { createMemoryStore } from './memory-store.js';
 
 const INTERVAL = 2500;
@@ -30,7 +31,8 @@ async function setup({ edgeKey }: { edgeKey?: string } = {}) {
     });
   const matches = service();
   await matches.load();
-  const app = await buildApp({ auth, matches, edgeKey, now: () => now });
+  const predictions = new PredictionService({ matches, store, now: () => now });
+  const app = await buildApp({ auth, matches, predictions, edgeKey, now: () => now });
 
   const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
     app.inject({ method: 'POST', url, payload, headers });

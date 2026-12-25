@@ -1,4 +1,4 @@
-import { type TimelineEntry, TimelineMsg } from '@krikbuzz/contracts';
+import { ServerMessage, type TimelineEntry, TimelineMsg } from '@krikbuzz/contracts';
 import { Redis } from 'ioredis';
 
 const channel = (matchId: string): string => `ev:${matchId}`;
@@ -18,7 +18,15 @@ export interface TimelinePublisher {
   close(): void;
 }
 
-export function createTimelinePublisher(url: string): TimelinePublisher {
+export interface EventPublisher extends TimelinePublisher {
+  /** Publishes a message the hubs pass on to the match's fans. */
+  send: (matchId: string, message: ServerMessage) => Promise<void>;
+}
+
+/** The messages only the API produces; anything else on the channel is not forwarded. */
+const EVENTS = new Set<ServerMessage['type']>(['prediction_window', 'prediction_result', 'leaderboard']);
+
+export function createEventPublisher(url: string): EventPublisher {
   const redis = connect(url);
   return {
     async publish(matchId, epochId, entries) {
@@ -30,6 +38,9 @@ export function createTimelinePublisher(url: string): TimelinePublisher {
       await redis.set(key(matchId), message);
       await redis.publish(channel(matchId), message);
     },
+    send: async (matchId, message) => {
+      await redis.publish(channel(matchId), JSON.stringify(message));
+    },
     close: () => {
       redis.disconnect();
     },
@@ -38,12 +49,13 @@ export function createTimelinePublisher(url: string): TimelinePublisher {
 
 /**
  * Calls `apply` with a match's full override list: the stored one on every (re)connect, then each change.
- * Returns a function that stops listening.
+ * `forward` gets each API event, still serialised. Returns a function that stops listening.
  */
 export function subscribeTimelines(
   url: string,
   matches: readonly { id: string; epochId: number }[],
   apply: (matchId: string, entries: TimelineEntry[]) => void,
+  forward?: (matchId: string, message: string) => void,
 ): () => void {
   const subscriber = connect(url);
   const reader = connect(url);
@@ -57,6 +69,11 @@ export function subscribeTimelines(
     try {
       json = JSON.parse(raw);
     } catch {
+      return;
+    }
+    const event = ServerMessage.safeParse(json);
+    if (event.success) {
+      if (EVENTS.has(event.data.type)) forward?.(matchId, raw);
       return;
     }
     const message = TimelineMsg.safeParse(json);

@@ -1,10 +1,13 @@
 import type { TimelineEntry } from '@krikbuzz/contracts';
-import type { Store, UserRecord } from '../src/store.js';
+import type { NewPrediction, OverKey, PredictionRecord, Store, UserRecord } from '../src/store.js';
 
 export function createMemoryStore(): Store {
   const users = new Map<string, UserRecord>();
   const timelines = new Map<string, TimelineEntry[]>();
   let nextId = 1;
+  const picks: (NewPrediction & PredictionRecord)[] = [];
+  const sameOver = (a: OverKey, b: OverKey) =>
+    a.editionId === b.editionId && a.innings === b.innings && a.over === b.over;
   const key = (matchId: string, epochId: number) => `${matchId}:${epochId}`;
   return {
     findUserByEmail: (email) => Promise.resolve(users.get(email)),
@@ -24,6 +27,57 @@ export function createMemoryStore(): Store {
       const k = key(matchId, epochId);
       timelines.set(k, [...(timelines.get(k) ?? []), entry]);
       return Promise.resolve();
+    },
+    savePrediction: (prediction) => {
+      const held = picks.find((p) => p.userId === prediction.userId && sameOver(p, prediction));
+      if (held?.settledAt) return Promise.resolve(false);
+      if (held) held.bucket = prediction.bucket;
+      else picks.push({ ...prediction, points: null, voided: false, settledAt: null });
+      return Promise.resolve(true);
+    },
+    userPredictions: (userId, editionId) =>
+      Promise.resolve(
+        picks
+          .filter((p) => p.userId === userId && p.editionId === editionId)
+          .sort((a, b) => a.innings - b.innings || a.over - b.over),
+      ),
+    unsettledOvers: (matchId) =>
+      Promise.resolve(
+        picks
+          .filter((p) => p.matchId === matchId && !p.settledAt)
+          .map(({ editionId, innings, over }) => ({ editionId, innings, over })),
+      ),
+    overPicks: (over) => {
+      const counts: Record<string, number> = {};
+      for (const p of picks) if (sameOver(p, over)) counts[p.bucket] = (counts[p.bucket] ?? 0) + 1;
+      return Promise.resolve(counts);
+    },
+    settleOver: (over, winner, settledAt) => {
+      const open = picks.filter((p) => sameOver(p, over) && !p.settledAt);
+      for (const p of open) {
+        p.points = winner === null ? null : p.bucket === winner ? 10 : 0;
+        p.voided = winner === null;
+        p.settledAt = settledAt;
+      }
+      return Promise.resolve(open.length);
+    },
+    standings: (matchId, filter, limit) => {
+      const counted = picks.filter(
+        (p) =>
+          p.matchId === matchId &&
+          p.points !== null &&
+          ('editionId' in filter ? p.editionId === filter.editionId : p.settledAt! >= filter.since),
+      );
+      const rows = [...users.values()].flatMap((user) => {
+        const own = counted.filter((p) => p.userId === user.id);
+        if (own.length === 0) return [];
+        const won = own.filter((p) => p.points! > 0);
+        const reachedAt = won.length ? Math.max(...won.map((p) => p.settledAt!.getTime())) : Infinity;
+        const points = won.reduce((sum, p) => sum + p.points!, 0);
+        return [{ userId: user.id, name: user.name, points, correct: won.length, reachedAt }];
+      });
+      rows.sort((a, b) => b.points - a.points || a.reachedAt - b.reachedAt || a.name.localeCompare(b.name));
+      return Promise.resolve(rows.slice(0, limit).map(({ reachedAt: _, ...row }) => row));
     },
   };
 }
