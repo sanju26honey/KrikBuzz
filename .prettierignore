@@ -1,0 +1,5 @@
+pnpm-lock.yaml
+**/dist
+**/drizzle
+docs
+we-are-working-on-zippy-muffin.md
