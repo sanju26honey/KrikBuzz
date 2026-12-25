@@ -9,10 +9,12 @@ Built by Sanju (sanju26.in)
 | Path                 | What                                                                                  |
 | -------------------- | ------------------------------------------------------------------------------------- |
 | `packages/contracts` | zod schemas for every REST body and WebSocket message, shared by API, hubs and web    |
+| `packages/engine`    | Deterministic, clock-driven match simulation                                          |
+| `apps/hub`           | uWebSockets.js `/ws` hub: ring buffer, catch-up with `since`, lobby                   |
 | `packages/db`        | Drizzle schema, committed SQL migrations, migrator with a Postgres advisory lock      |
 | `infra/`             | Docker Compose for local Redis + Postgres (runs on the devbox, see `infra/README.md`) |
 
-Apps (`apps/api`, `apps/hub`, `apps/web`, `apps/router`) and the `engine` / `core` packages arrive in later milestones.
+`apps/api`, `apps/web`, `apps/router` and `packages/core` arrive in later milestones.
 
 ## Getting started
 
@@ -24,5 +26,10 @@ pnpm build
 pnpm test
 pnpm lint      # ESLint + Prettier check; `pnpm format` fixes
 ```
+
+Run a hub after building: `pnpm --filter @krikbuzz/hub start`, then connect to `ws://localhost:8081/ws?matchId=demo`.
+
+If Windows Smart App Control blocks the uWebSockets.js binary, the hub cannot start on that PC and its socket
+contract tests are skipped locally. CI (Linux) always runs them.
 
 Local databases: see [infra/README.md](infra/README.md).
