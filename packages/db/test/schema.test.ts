@@ -56,7 +56,7 @@ describe('migrations', () => {
   });
 
   it('apply twice without error (idempotent)', async () => {
-    await expect(migrate(db, { migrationsFolder })).resolves.not.toThrow();
+    await expect(migrate(db, { migrationsFolder })).resolves.toBeUndefined();
   });
 });
 

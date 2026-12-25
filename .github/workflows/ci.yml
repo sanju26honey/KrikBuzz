@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -44,4 +45,6 @@ jobs:
       - name: Migrations apply on real Postgres (twice; the second run is a no-op)
         run: pnpm db:migrate && pnpm db:migrate
       - name: Committed migrations match the schema
-        run: pnpm db:generate && git diff --exit-code packages/db/drizzle
+        run: |
+          pnpm db:generate
+          test -z "$(git status --porcelain packages/db/drizzle)" || { git status --porcelain packages/db/drizzle; exit 1; }
