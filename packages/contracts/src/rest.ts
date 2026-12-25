@@ -110,7 +110,7 @@ export type Prediction = z.infer<typeof Prediction>;
 export const PredictionResponse = z.object({ prediction: Prediction });
 export type PredictionResponse = z.infer<typeof PredictionResponse>;
 
-/** `GET /api/matches/:id/predictions` — the caller's picks in the current edition. */
+/** `GET /api/matches/:id/predictions` — the caller's picks in the previous and current edition. */
 export const MyPredictionsResponse = z.object({ editionId: EditionId, predictions: z.array(Prediction) });
 export type MyPredictionsResponse = z.infer<typeof MyPredictionsResponse>;
 

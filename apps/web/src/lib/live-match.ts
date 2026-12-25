@@ -188,7 +188,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
         if (crowdSplit) store.setState((s) => ({ crowd: { ...s.crowd, [overKey(message)]: crowdSplit } }));
         break;
       }
-      case 'prediction_result':
+      // Sent once after the results of a settlement, so one refetch covers them all.
       case 'leaderboard':
         store.setState((s) => ({ results: s.results + 1 }));
         break;

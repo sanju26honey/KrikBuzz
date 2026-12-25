@@ -39,6 +39,12 @@ async function setup() {
   let now = 0;
   const clock = () => now;
   const store = createMemoryStore();
+  const settleOver = store.settleOver.bind(store);
+  let hook: (() => Promise<void>) | undefined;
+  store.settleOver = async (...args) => {
+    await hook?.();
+    return settleOver(...args);
+  };
   const auth = new Auth({ store, jwtSecret: 'x'.repeat(32), adminEmail: ADMIN.email });
   await auth.seedAdmin(ADMIN.email, ADMIN.password);
   const events: ServerMessage[] = [];
@@ -85,6 +91,9 @@ async function setup() {
     admin,
     events,
     tick: () => predictions.tick(),
+    duringSettle: (run: () => Promise<void>) => {
+      hook = run;
+    },
     /** Makes delivery `seq` the latest one. */
     at: (seq: number) => {
       now = seq * INTERVAL;
@@ -223,8 +232,31 @@ describe('settlement and leaderboard', () => {
     expect(now.entries).toEqual([]);
     const week = await t.board('?scope=week');
     expect(week.entries.map((e) => [e.name, e.points])).toEqual([['asha', 10]]);
-    // The current edition is a new one, so last edition's picks are not listed.
-    expect(await t.mine(asha)).toEqual([]);
+    // What happened to the last edition's picks is still shown.
+    expect((await t.mine(asha)).map((p) => [p.editionId, p.over, p.status])).toEqual([
+      ['demo:1:1', 2, 'won'],
+      ['demo:1:1', 4, 'void'],
+    ]);
+  });
+
+  it('keeps a pick made in a new edition while the old one is still settling', async () => {
+    const t = await setup();
+    const asha = await t.fan('asha');
+    const two = over(1, 2);
+    t.at(0);
+    await t.predict(asha, { innings: 1, over: 2, bucket: two.bucket });
+    t.at(two.last);
+    let late = false;
+    t.duringSettle(async () => {
+      if (late) return;
+      late = true;
+      await t.admin({ action: 'reset' });
+      t.at(two.last + 5);
+      await t.predict(asha, { innings: 2, over: 9, bucket: '0-5' });
+    });
+    await t.tick();
+    const fresh = (await t.mine(asha)).find((p) => p.over === 9);
+    expect(fresh).toMatchObject({ editionId: 'demo:1:2', status: 'open' });
   });
 
   it('settles picks left over from before a restart', async () => {

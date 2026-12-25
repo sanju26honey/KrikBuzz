@@ -68,6 +68,8 @@ describe('live match', () => {
     const crowdSplit = { '0-5': 1, '6-10': 0, '11+': 0 };
     t.socket().onMessage({ type: 'prediction_window', ...over, open: false, locksAtSeq: 6, crowdSplit });
     t.socket().onMessage({ type: 'prediction_result', ...over, runs: 3, bucket: '0-5', void: false });
+    // The board follows the results, and is what triggers the one refetch.
+    t.socket().onMessage({ type: 'leaderboard', editionId: over.editionId, entries: [] });
     expect(t.match.store.getState()).toMatchObject({ crowd: { 'demo:1:1/1/2': crowdSplit }, results: 1 });
     t.match.stop();
   });

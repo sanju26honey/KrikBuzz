@@ -4,11 +4,12 @@ import {
   type Ball,
   type LeaderboardResponse,
   type LeaderboardScope,
+  type MyPredictionsResponse,
   type Prediction,
   PREDICTION_BUCKETS,
   type PredictionBucket,
 } from '@krikbuzz/contracts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ApiFailure, fetchLeaderboard, fetchMyPredictions, sendPrediction } from '@/lib/api';
 import { loadLeaderboard, saveLeaderboard } from '@/lib/db';
@@ -31,12 +32,16 @@ const STATUS: Record<Prediction['status'], string> = {
   void: 'Over not completed',
 };
 
-function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState; refresh: string }) {
+/** `refresh` is undefined until the section has been on screen. */
+function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState; refresh?: string }) {
   const session = useSession();
   const last = state.balls.at(-1);
   const open = openOvers(last);
   const [chosen, setChosen] = useState('');
-  const [picks, setPicks] = useState<Prediction[]>([]);
+  const [mine, setMine] = useState<MyPredictionsResponse>();
+  const picks = mine?.predictions ?? [];
+  /** Only the newest request may set the list; an older one can answer last. */
+  const asked = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const token = session?.token;
@@ -51,20 +56,24 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
 
   const load = useCallback(async () => {
     if (token === undefined) return;
+    const request = ++asked.current;
     try {
-      setPicks((await fetchMyPredictions(matchId, token)).predictions);
+      const answer = await fetchMyPredictions(matchId, token);
+      if (request === asked.current) setMine(answer);
     } catch (failure) {
       fail(failure);
     }
   }, [matchId, token, fail]);
 
   useEffect(() => {
-    void load();
+    if (refresh !== undefined) void load();
   }, [load, refresh]);
 
   if (!session) return <SignIn />;
 
-  const picked = picks.find((p) => target && p.innings === target.innings && p.over === target.over);
+  const picked = picks.find(
+    (p) => p.editionId === mine?.editionId && p.innings === target?.innings && p.over === target.over,
+  );
   const pick = async (bucket: PredictionBucket) => {
     if (!target) return;
     setBusy(true);
@@ -142,6 +151,7 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
                 <li key={overKey(p)} className="border-b py-2 last:border-b-0">
                   <div className="flex justify-between gap-3">
                     <span>
+                      {p.editionId === mine?.editionId ? '' : 'Last match, '}
                       {label(p)}: <b>{p.bucket}</b>
                     </span>
                     <span className="shrink-0 font-semibold">{STATUS[p.status]}</span>
@@ -163,7 +173,6 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
         variant="link"
         className="h-11 w-full"
         onClick={() => {
-          setPicks([]);
           setSession(null);
         }}
       >
@@ -178,12 +187,13 @@ const SCOPES: [LeaderboardScope, string][] = [
   ['week', 'This week'],
 ];
 
-function Leaderboard({ matchId, refresh }: { matchId: string; refresh: string }) {
+function Leaderboard({ matchId, refresh }: { matchId: string; refresh?: string }) {
   const session = useSession();
   const [scope, setScope] = useState<LeaderboardScope>('match');
   const [board, setBoard] = useState<LeaderboardResponse>();
 
   useEffect(() => {
+    if (refresh === undefined) return;
     const gone = new AbortController();
     void (async () => {
       const saved = await loadLeaderboard(matchId, scope);
@@ -245,13 +255,37 @@ function Leaderboard({ matchId, refresh }: { matchId: string; refresh: string })
   );
 }
 
+/** `value` as of the last time the node was on screen, so a hidden tab asks the API for nothing. */
+function useWhileVisible(value: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [seen, setSeen] = useState<string>();
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setVisible(entry?.isIntersecting === true);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  if (visible && seen !== value) setSeen(value);
+  return [ref, seen] as const;
+}
+
 export function Predict({ state }: { state: LiveState }) {
+  const session = useSession();
   const last: Ball | undefined = state.balls.at(-1);
-  // Changes when an over starts or finishes, or the API announces a result.
-  const refresh = `${last?.editionId}/${last?.innings}/${last?.over}/${last?.ball === 6}/${state.results}`;
+  // Changes when an over starts or finishes, or the API announces a new board.
+  const [ref, refresh] = useWhileVisible(
+    `${last?.editionId}/${last?.innings}/${last?.over}/${last?.ball === 6}/${state.results}`,
+  );
   return (
-    <div className="space-y-4">
-      <Picks matchId={state.matchId} state={state} refresh={refresh} />
+    <div ref={ref} className="space-y-4">
+      {/* Keyed by user, so one fan's picks are never shown to the next. */}
+      <Picks key={session?.user.id} matchId={state.matchId} state={state} refresh={refresh} />
       <Leaderboard matchId={state.matchId} refresh={refresh} />
     </div>
   );

@@ -91,20 +91,31 @@ export class PredictionService {
   }
 
   async mine(matchId: string, userId: string): Promise<MyPredictionsResponse> {
+    // Before settling, so that an unknown match is a 404 and leaves nothing behind.
+    this.options.matches.engine(matchId);
     await this.settle(matchId);
     const { engine, head } = this.head(matchId);
     const last = latest(engine, head);
     const { editionId } = engine.stateAt(head);
-    const rows = await this.options.store.userPredictions(userId, editionId);
-    const status = (row: PredictionRecord): Prediction['status'] => {
+    // The previous edition too: the next one starts seconds after the last over is decided.
+    const n = editionNumber(editionId);
+    const ids = [...(n > 1 ? [`${matchId}:${engine.config.epochId}:${n - 1}`] : []), editionId];
+    const rows = (
+      await Promise.all(
+        ids.map(async (id) =>
+          (await this.options.store.userPredictions(userId, id)).map((row) => ({ ...row, editionId: id })),
+        ),
+      )
+    ).flat();
+    const status = (row: PredictionRecord & { editionId: string }): Prediction['status'] => {
       if (row.voided) return 'void';
       if (row.points !== null) return row.points > 0 ? 'won' : 'lost';
-      return started(last, row) ? 'locked' : 'open';
+      return row.editionId !== editionId || started(last, row) ? 'locked' : 'open';
     };
     return {
       editionId,
       predictions: rows.map((row) => ({
-        editionId,
+        editionId: row.editionId,
         innings: row.innings,
         over: row.over,
         bucket: row.bucket,
@@ -159,7 +170,8 @@ export class PredictionService {
     const editions = new Map<number, EngineBall[]>();
     let settled = false;
 
-    for (const [key, over] of pending) {
+    // Only what was pending when `head` was read: a pick added meanwhile may be in a newer edition.
+    for (const [key, over] of [...pending]) {
       const n = editionNumber(over.editionId);
       // A re-seeded match has new edition ids; picks from the old seeding can no longer be replayed.
       if (!over.editionId.startsWith(`${matchId}:${engine.config.epochId}:`)) continue;
