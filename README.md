@@ -15,7 +15,12 @@ Built by Sanju (sanju26.in)
 | `infra/`             | Docker Compose for local Redis + Postgres (runs on the devbox, see `infra/README.md`) |
 
 `apps/api` is the REST API (auth, matches, balls, admin simulate); `packages/core` carries admin overrides from
-it to the hubs over Redis. `apps/web` and `apps/router` arrive in later milestones.
+it to the hubs over Redis. `apps/web` is the Next.js app (live scoreboard, ball feed, scorecard, on-device copy);
+`apps/router` arrives in a later milestone.
+
+To run the web app, start the API and a hub, then `pnpm build` and `pnpm --filter @krikbuzz/web dev`, and open
+`http://localhost:3000`. It proxies `/api` to port 8080 and connects to the hub on port 8081 (see
+`apps/web/.env.example`).
 
 To run the API, copy `apps/api/.env.example` to `apps/api/.env`, start Postgres and Redis (`infra/README.md`),
 then `pnpm build` and `pnpm --filter @krikbuzz/api start`. Its integration test runs when `DATABASE_URL` and
