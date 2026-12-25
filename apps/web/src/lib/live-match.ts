@@ -1,0 +1,213 @@
+/** One open match: the on-device copy first, then the socket, with REST filling history and gaps. */
+import type { Ball, MatchState, MatchSummary, ServerMessage, TeamRef } from '@krikbuzz/contracts';
+import { createStore } from 'zustand/vanilla';
+import { fetchBalls, fetchMatches } from './api';
+import { loadMatch, loadMatchList, saveMatch, saveMatchList, wipeMatch } from './db';
+import { type Connection, openSocket, type SocketOptions } from './socket';
+
+/** An innings is at most 120 legal balls; this comfortably covers a whole edition. */
+const HISTORY = 400;
+/** Past this age a cached copy is not worth replaying from: fetch afresh instead. */
+const RESUME_MS = 15 * 60 * 1000;
+const MAX_IN_MEMORY = 900;
+
+export interface LiveState {
+  matchId: string;
+  connection: Connection;
+  /** Ascending by `seq`, without duplicates. */
+  balls: Ball[];
+  snapshot: MatchState | null;
+  teams: { a: TeamRef; b: TeamRef } | null;
+  battingFirst: Record<string, string>;
+  /** When data last arrived from the server. */
+  updatedAt: number | null;
+  historyFailed: boolean;
+}
+
+export function mergeBalls(current: Ball[], incoming: readonly Ball[]): Ball[] {
+  const last = current.at(-1)?.seq ?? -1;
+  const [first] = incoming;
+  if (incoming.length === 1 && first && first.seq > last) return [...current, first].slice(-MAX_IN_MEMORY);
+  const bySeq = new Map(current.map((b) => [b.seq, b]));
+  for (const ball of incoming) bySeq.set(ball.seq, ball);
+  return [...bySeq.values()].sort((x, y) => x.seq - y.seq).slice(-MAX_IN_MEMORY);
+}
+
+export interface Deps {
+  fetchBalls: typeof fetchBalls;
+  fetchMatches: typeof fetchMatches;
+  openSocket: (options: SocketOptions) => () => void;
+  now: () => number;
+}
+
+const defaults: Deps = { fetchBalls, fetchMatches, openSocket, now: Date.now };
+
+export function createLiveMatch(matchId: string, deps: Deps = defaults) {
+  const store = createStore<LiveState>(() => ({
+    matchId,
+    connection: 'connecting',
+    balls: [],
+    snapshot: null,
+    teams: null,
+    battingFirst: {},
+    updatedAt: null,
+    historyFailed: false,
+  }));
+
+  let epochId: number | undefined;
+  let stopSocket: (() => void) | undefined;
+  let stopped = false;
+  /** Counts starts and stops, so a start that was overtaken opens no socket. */
+  let run = 0;
+  let fetching = false;
+  /** A gap found while a fetch was running; fetched next so it is not forgotten. */
+  let queued: number | undefined;
+  let asking = false;
+  let unsaved: Ball[] = [];
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const save = (): void => {
+    saveTimer = undefined;
+    const { updatedAt, battingFirst } = store.getState();
+    if (epochId === undefined || updatedAt === null) return;
+    const balls = unsaved;
+    unsaved = [];
+    void saveMatch({ matchId, epochId, savedAt: updatedAt, openedAt: deps.now(), battingFirst }, balls);
+  };
+
+  const add = (incoming: Ball[]): void => {
+    if (incoming.length === 0) return;
+    store.setState((s) => ({ balls: mergeBalls(s.balls, incoming), updatedAt: deps.now() }));
+    unsaved.push(...incoming);
+    saveTimer ??= setTimeout(save, 1000);
+  };
+
+  const learnTeams = (matches: MatchSummary[]): void => {
+    const match = matches.find((m) => m.id === matchId);
+    if (!match) return;
+    store.setState({ teams: { a: match.teamA, b: match.teamB } });
+    if (match.state) learnToss(match.state);
+  };
+
+  const learnToss = ({ editionId, innings, battingTeam, bowlingTeam }: MatchState): void => {
+    const first = innings === 1 ? battingTeam.id : bowlingTeam.id;
+    store.setState((s) => ({ battingFirst: { ...s.battingFirst, [editionId]: first } }));
+  };
+
+  const askTeams = async (): Promise<void> => {
+    if (asking) return;
+    asking = true;
+    try {
+      const matches = await deps.fetchMatches();
+      void saveMatchList(matches);
+      if (!stopped) learnTeams(matches);
+    } catch {
+      // Offline or the API is down: the next new ball asks again.
+    } finally {
+      asking = false;
+    }
+  };
+
+  const backfill = async (since: number): Promise<void> => {
+    if (fetching) {
+      queued = Math.min(queued ?? since, since);
+      return;
+    }
+    fetching = true;
+    try {
+      const balls = await deps.fetchBalls(matchId, Math.max(0, since));
+      if (!stopped) {
+        add(balls);
+        store.setState({ historyFailed: false });
+      }
+    } catch {
+      if (!stopped) store.setState({ historyFailed: true });
+    } finally {
+      fetching = false;
+      const next = queued;
+      queued = undefined;
+      if (next !== undefined && !stopped) void backfill(next);
+    }
+  };
+
+  const reset = (): void => {
+    unsaved = [];
+    store.setState({ balls: [], battingFirst: {} });
+    void wipeMatch(matchId);
+  };
+
+  const onMessage = (message: ServerMessage): void => {
+    switch (message.type) {
+      case 'snapshot': {
+        const { state } = message;
+        const head = store.getState().balls.at(-1)?.seq ?? -1;
+        // A new seeding restarts `seq`, so the old copy would collide with it.
+        if ((epochId !== undefined && epochId !== message.epochId) || head > state.seq + 5) reset();
+        epochId = message.epochId;
+        store.setState({ snapshot: state, updatedAt: deps.now() });
+        learnToss(state);
+        if (!store.getState().teams) void askTeams();
+        void backfill(state.seq - HISTORY);
+        break;
+      }
+      case 'ball': {
+        const head = store.getState().balls.at(-1)?.seq;
+        if (head !== undefined && message.seq > head + 1)
+          void backfill(Math.max(head, message.seq - HISTORY));
+        add([message]);
+        if (!(message.editionId in store.getState().battingFirst)) void askTeams();
+        break;
+      }
+      case 'commentary':
+        store.setState((s) => ({
+          balls: s.balls.map((b) => (b.seq === message.seq ? { ...b, commentary: message.text } : b)),
+        }));
+        break;
+      default:
+        break;
+    }
+  };
+
+  const start = async (): Promise<void> => {
+    const mine = ++run;
+    stopped = false;
+    const [cached, list] = await Promise.all([loadMatch(matchId), loadMatchList()]);
+    if (mine !== run) return;
+    const { record, balls } = cached;
+    if (record) {
+      epochId = record.epochId;
+      store.setState({ balls, battingFirst: record.battingFirst, updatedAt: record.savedAt });
+    }
+    if (list.length > 0) learnTeams(list.map((match) => ({ ...match, state: undefined })));
+    void askTeams();
+    stopSocket = deps.openSocket({
+      matchId,
+      since: () => {
+        const { balls: held, updatedAt } = store.getState();
+        const fresh = updatedAt !== null && deps.now() - updatedAt < RESUME_MS;
+        return fresh ? held.at(-1)?.seq : undefined;
+      },
+      onMessage,
+      onStatus: (connection) => {
+        store.setState({ connection });
+      },
+    });
+  };
+
+  return {
+    store,
+    start: () => void start(),
+    /** Fetches the edition's earlier balls again after a failure. */
+    retry: () => {
+      const { snapshot } = store.getState();
+      if (snapshot) void backfill((store.getState().balls.at(-1)?.seq ?? snapshot.seq) - HISTORY);
+    },
+    stop: () => {
+      stopped = true;
+      run += 1;
+      stopSocket?.();
+      clearTimeout(saveTimer);
+      save();
+    },
+  };
+}

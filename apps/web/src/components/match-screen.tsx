@@ -1,0 +1,224 @@
+'use client';
+
+import type { Ball } from '@krikbuzz/contracts';
+import { ArrowLeftIcon, BaseballIcon, ListNumbersIcon, WifiSlashIcon } from '@phosphor-icons/react';
+import Link from 'next/link';
+import { type TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { evictStale } from '@/lib/db';
+import { ballEvent, oversText } from '@/lib/innings';
+import { createLiveMatch, type LiveState } from '@/lib/live-match';
+import { viewOf, type MatchView } from '@/lib/view';
+import { Feed } from './feed';
+import { CompactScore, Scoreboard } from './scoreboard';
+import { Scorecard } from './scorecard';
+import { Settings, useAnnounceAll } from './settings';
+
+const TABS = [
+  { value: 'live', label: 'Live', Icon: BaseballIcon },
+  { value: 'scorecard', label: 'Scorecard', Icon: ListNumbersIcon },
+] as const;
+type Tab = (typeof TABS)[number]['value'];
+
+function useLiveMatch(matchId: string) {
+  const [match] = useState(() => createLiveMatch(matchId));
+  useEffect(() => {
+    void evictStale();
+    void navigator.storage.persist().catch(() => false);
+    match.start();
+    return match.stop;
+  }, [match]);
+  return { state: useStore(match.store), retry: match.retry };
+}
+
+/** Speaks wickets, boundaries and over totals; every ball only if asked, as one lands every 2.5 s. */
+function Announcer({ ball }: { ball: Ball | undefined }) {
+  const all = useAnnounceAll();
+  const [text, setText] = useState('');
+  const [seen, setSeen] = useState(ball?.seq);
+  if (ball && ball.seq !== seen) {
+    setSeen(ball.seq);
+    const overDone = ball.extraType === undefined && ball.ball === 6;
+    if (seen !== undefined && (all || ballEvent(ball) || overDone)) {
+      const { runs, wickets, legalBalls } = ball.score;
+      setText(`${ball.commentary} ${runs} for ${wickets}, ${oversText(legalBalls)} overs.`);
+    }
+  }
+  return (
+    <p className="sr-only" aria-live="polite">
+      {text}
+    </p>
+  );
+}
+
+function ConnectionNote({ state }: { state: LiveState }) {
+  const { connection, updatedAt } = state;
+  if (connection === 'live' || (connection === 'connecting' && updatedAt === null)) return null;
+  const time = updatedAt === null ? null : new Date(updatedAt).toLocaleTimeString();
+  return (
+    <p
+      role="status"
+      className="bg-secondary flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium"
+    >
+      <WifiSlashIcon className="size-5 shrink-0" />
+      {connection === 'offline' ? 'You are offline.' : 'Connecting.'}
+      {time && ` Showing the score as of ${time}.`}
+    </p>
+  );
+}
+
+function StatusNote({ view }: { view: MatchView }) {
+  if (view.status === 'live') return null;
+  const text =
+    view.status === 'paused'
+      ? 'Play is paused.'
+      : view.innings === 1
+        ? `Innings break. ${view.bowling?.name ?? 'The chasing side'} need ${view.score.runs + 1} to win.`
+        : 'Match over. The next one starts in a moment.';
+  return (
+    <p role="status" className="bg-secondary rounded-xl px-3 py-3 font-semibold">
+      {text}
+    </p>
+  );
+}
+
+export function MatchScreen({ matchId }: { matchId: string }) {
+  const { state, retry } = useLiveMatch(matchId);
+  const view = useMemo(() => viewOf(state), [state]);
+  const [tab, setTab] = useState<Tab>('live');
+  const [compact, setCompact] = useState(false);
+  const boardEnd = useRef<HTMLDivElement>(null);
+  const touch = useRef<{ x: number; y: number }>(undefined);
+  const ready = view !== null;
+  const title = state.teams ? `${state.teams.a.short} v ${state.teams.b.short}` : 'Match';
+
+  useEffect(() => {
+    document.title = `${title} | KrikBuzz Live`;
+  }, [title]);
+
+  useEffect(() => {
+    const node = boardEnd.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setCompact(!!entry && !entry.isIntersecting && entry.boundingClientRect.top < 0);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [ready]);
+
+  /** A section opens at its top, not at wherever the last one was scrolled to. */
+  const show = (next: Tab) => {
+    setTab(next);
+    if (compact) boardEnd.current?.scrollIntoView();
+  };
+
+  const onTouchStart = (e: TouchEvent) => {
+    const point = e.touches[0];
+    touch.current = point && { x: point.clientX, y: point.clientY };
+  };
+  const onTouchEnd = (e: TouchEvent) => {
+    const from = touch.current;
+    const to = e.changedTouches[0];
+    if (!from || !to) return;
+    const dx = to.clientX - from.x;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(to.clientY - from.y))
+      show(dx < 0 ? 'scorecard' : 'live');
+  };
+
+  const panel = 'max-lg:data-[state=inactive]:hidden';
+
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={(v) => {
+        show(v as Tab);
+      }}
+      className="block"
+    >
+      <header className="mx-auto flex max-w-6xl items-center gap-2 px-2 pt-[env(safe-area-inset-top)]">
+        <Button asChild variant="ghost" size="icon" className="size-11">
+          <Link href="/" aria-label="All matches">
+            <ArrowLeftIcon className="size-6" />
+          </Link>
+        </Button>
+        <h1 className="min-w-0 flex-1 truncate text-lg font-bold">{title}</h1>
+        <Settings />
+      </header>
+
+      <main className="mx-auto max-w-2xl space-y-3 px-3 pb-28 lg:max-w-6xl lg:pb-10">
+        {state.connection === 'rejected' ? (
+          <div className="py-16 text-center">
+            <p className="mb-4 font-semibold">There is no match at this address.</p>
+            <Button asChild className="h-11">
+              <Link href="/">See all matches</Link>
+            </Button>
+          </div>
+        ) : (
+          <>
+            <ConnectionNote state={state} />
+            {view ? (
+              <>
+                <CompactScore view={view} visible={compact} />
+                <div className="lg:mx-auto lg:max-w-2xl">
+                  <Scoreboard view={view} />
+                </div>
+                <div ref={boardEnd} className="scroll-mt-14" />
+                <StatusNote view={view} />
+                {state.historyFailed && (
+                  <div className="bg-secondary flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
+                    <p>Earlier balls didn&apos;t load, so some figures are missing.</p>
+                    <Button variant="outline" className="h-11" onClick={retry}>
+                      Try again
+                    </Button>
+                  </div>
+                )}
+                <Announcer ball={view.feed[0]} />
+                <div
+                  className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6"
+                  onTouchStart={onTouchStart}
+                  onTouchEnd={onTouchEnd}
+                >
+                  <TabsContent forceMount value="live" className={panel}>
+                    <Feed key={view.feed[0]?.editionId} feed={view.feed} />
+                  </TabsContent>
+                  <TabsContent forceMount value="scorecard" className={panel}>
+                    <Scorecard innings={view.scorecard} />
+                  </TabsContent>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3" role="status" aria-label="Loading the match">
+                <Skeleton className="h-64 rounded-2xl" />
+                <Skeleton className="h-20 rounded-xl" />
+                <Skeleton className="h-20 rounded-xl" />
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      <nav
+        aria-label="Match sections"
+        className="bg-card fixed inset-x-0 bottom-0 z-30 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-2 gap-2 bg-transparent p-2">
+          {TABS.map(({ value, label, Icon }) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground text-muted-foreground dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground h-14 flex-col gap-0.5 rounded-xl text-sm"
+            >
+              <Icon className="size-6" weight={tab === value ? 'fill' : 'regular'} />
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </nav>
+    </Tabs>
+  );
+}
