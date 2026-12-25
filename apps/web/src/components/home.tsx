@@ -21,6 +21,7 @@ function useMatches() {
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [lobby, setLobby] = useState<Record<string, Lobby>>({});
   const [failed, setFailed] = useState(false);
+  const [stale, setStale] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -38,35 +39,41 @@ function useMatches() {
       setMatches((now) => (now.length ? now : saved));
     });
     void refresh();
-    const innings = new Map<string, number>();
+    const seen = new Map<string, Lobby>();
     return openSocket({
       matchId: 'lobby',
       since: () => undefined,
       onStatus: (status) => {
+        setStale(status === 'offline' || status === 'reconnecting');
         if (status === 'live') void refresh();
       },
       onMessage: (message) => {
         if (message.type !== 'lobby') return;
         setLobby(Object.fromEntries(message.matches.map((m) => [m.id, m])));
-        // A new innings changes who bats, which only the match list says.
-        const changed = message.matches.some((m) => innings.has(m.id) && innings.get(m.id) !== m.innings);
-        message.matches.forEach((m) => innings.set(m.id, m.innings));
+        // A new innings, or a reset (the ball count falls), changes who bats; only the match list says who.
+        const changed = message.matches.some((m) => {
+          const before = seen.get(m.id);
+          return before && (before.innings !== m.innings || m.score.legalBalls < before.score.legalBalls);
+        });
+        message.matches.forEach((m) => seen.set(m.id, m));
         if (changed) void refresh();
       },
     });
   }, [refresh]);
 
-  return { matches, lobby, failed, refresh };
+  return { matches, lobby, failed, stale, refresh };
 }
 
 function MatchLink({
   match,
   live,
   featured,
+  stale,
 }: {
   match: MatchSummary;
   live: Lobby | undefined;
   featured: boolean;
+  stale: boolean;
 }) {
   const { state, teamA, teamB } = match;
   const innings = live?.innings ?? state?.innings ?? 1;
@@ -76,7 +83,13 @@ function MatchLink({
     state && (state.innings === 1 ? state.battingTeam.id : state.bowlingTeam.id) === teamB.id ? teamB : teamA;
   const batting = innings === 1 ? first : first.id === teamA.id ? teamB : teamA;
   const { board, ink } = teamColours(batting.id);
-  const statusText = status === 'live' ? 'Live' : status === 'paused' ? 'Paused' : 'Innings break';
+  const statusText = stale
+    ? 'Last seen'
+    : status === 'live'
+      ? 'Live'
+      : status === 'paused'
+        ? 'Paused'
+        : 'Innings break';
 
   return (
     <Link
@@ -107,7 +120,7 @@ function MatchLink({
 }
 
 export function Home() {
-  const { matches, lobby, failed, refresh } = useMatches();
+  const { matches, lobby, failed, stale, refresh } = useMatches();
   return (
     <>
       <header className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
@@ -115,6 +128,11 @@ export function Home() {
         <Settings />
       </header>
       <main className="mx-auto max-w-3xl px-3 pt-3 pb-10">
+        {stale && !failed && (
+          <p role="status" className="bg-secondary mb-3 rounded-xl px-3 py-2 text-sm font-medium">
+            Reconnecting. These scores may be out of date.
+          </p>
+        )}
         {failed && (
           <div className="bg-secondary mb-3 flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
             <p>
@@ -137,7 +155,7 @@ export function Home() {
           <ul className="grid gap-3 sm:grid-cols-2">
             {matches.map((match, i) => (
               <li key={match.id} className={i === 0 ? 'sm:col-span-2' : undefined}>
-                <MatchLink match={match} live={lobby[match.id]} featured={i === 0} />
+                <MatchLink match={match} live={lobby[match.id]} featured={i === 0} stale={stale || failed} />
               </li>
             ))}
           </ul>

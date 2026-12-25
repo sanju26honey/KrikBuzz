@@ -27,7 +27,8 @@ function useLiveMatch(matchId: string) {
   const [match] = useState(() => createLiveMatch(matchId));
   useEffect(() => {
     void evictStale();
-    void navigator.storage.persist().catch(() => false);
+    // Absent over plain http, such as a phone on the LAN.
+    if ('storage' in navigator) void navigator.storage.persist().catch(() => false);
     match.start();
     return match.stop;
   }, [match]);

@@ -92,6 +92,32 @@ describe('live match', () => {
   });
 });
 
+describe('figures with balls missing', () => {
+  const teams = { a: engine.config.teamA, b: engine.config.teamB };
+  const state = (held: Ball[]) => ({
+    matchId: 'demo',
+    connection: 'live' as const,
+    balls: held,
+    snapshot: null,
+    teams,
+    battingFirst: {},
+    updatedAt: 0,
+    historyFailed: false,
+  });
+
+  it('are withheld for a gap in the innings or a missing start', () => {
+    const start = balls.findIndex((b, i) => i > 0 && b.editionStart);
+    const whole = range(start, start + 40);
+    expect(viewOf(state(whole))!.scorecard[0]!.complete).toBe(true);
+    for (const held of [[...whole.slice(0, 10), ...whole.slice(20)], whole.slice(5)]) {
+      const view = viewOf(state(held))!;
+      expect(view.scorecard[0]!.complete).toBe(false);
+      expect(view.batters.every((b) => b.line === undefined)).toBe(true);
+      expect(view.bowler).toBeUndefined();
+    }
+  });
+});
+
 describe('on-device copy', () => {
   it('keeps the two newest editions and no more than the cap', async () => {
     const record = { matchId: 'demo', epochId: 1, savedAt: 1, openedAt: 1, battingFirst: {} };

@@ -62,6 +62,8 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
   let fetching = false;
   /** A gap found while a fetch was running; fetched next so it is not forgotten. */
   let queued: number | undefined;
+  /** Where a failed fetch started; only a fetch reaching back that far makes up for it. */
+  let failedFrom: number | undefined;
   let asking = false;
   let unsaved: Ball[] = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -108,19 +110,22 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     }
   };
 
-  const backfill = async (since: number): Promise<void> => {
+  const backfill = async (from: number): Promise<void> => {
+    const since = Math.max(0, from);
     if (fetching) {
       queued = Math.min(queued ?? since, since);
       return;
     }
     fetching = true;
     try {
-      const balls = await deps.fetchBalls(matchId, Math.max(0, since));
+      const balls = await deps.fetchBalls(matchId, since);
       if (!stopped) {
         add(balls);
-        store.setState({ historyFailed: false });
+        if (failedFrom !== undefined && since <= failedFrom) failedFrom = undefined;
+        store.setState({ historyFailed: failedFrom !== undefined });
       }
     } catch {
+      failedFrom = Math.min(failedFrom ?? since, since);
       if (!stopped) store.setState({ historyFailed: true });
     } finally {
       fetching = false;
@@ -132,7 +137,8 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
 
   const reset = (): void => {
     unsaved = [];
-    store.setState({ balls: [], battingFirst: {} });
+    failedFrom = undefined;
+    store.setState({ balls: [], battingFirst: {}, historyFailed: false });
     void wipeMatch(matchId);
   };
 
@@ -200,7 +206,10 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     /** Fetches the edition's earlier balls again after a failure. */
     retry: () => {
       const { snapshot } = store.getState();
-      if (snapshot) void backfill((store.getState().balls.at(-1)?.seq ?? snapshot.seq) - HISTORY);
+      if (snapshot) {
+        const head = store.getState().balls.at(-1)?.seq ?? snapshot.seq;
+        void backfill(Math.min(head - HISTORY, failedFrom ?? head));
+      }
     },
     stop: () => {
       stopped = true;

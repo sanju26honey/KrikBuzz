@@ -7,6 +7,8 @@ export interface InningsView extends Innings {
   number: 1 | 2;
   team: TeamRef | undefined;
   score: Score;
+  /** False while some of this innings' balls are not held, so the figures would be wrong. */
+  complete: boolean;
 }
 
 export interface MatchView {
@@ -34,6 +36,16 @@ function teamsFor(state: LiveState, edition: string, innings: 1 | 2): [TeamRef?,
   return innings === 1 ? [x, y] : [y, x];
 }
 
+/** True if every delivery of the innings, from its first, is held. */
+function wholeInnings(balls: readonly Ball[], own: readonly Ball[]): boolean {
+  const opening = own[0];
+  const latest = own.at(-1);
+  if (!opening || !latest || latest.seq - opening.seq !== own.length - 1) return false;
+  if (opening.editionStart === true) return true;
+  const before = balls[balls.indexOf(opening) - 1];
+  return before?.inningsEnd === true && before.seq === opening.seq - 1;
+}
+
 export function viewOf(state: LiveState): MatchView | null {
   const { balls, snapshot } = state;
   const last = balls.at(-1);
@@ -48,22 +60,19 @@ export function viewOf(state: LiveState): MatchView | null {
   for (const n of [1, 2] as const) {
     const own = inEdition.filter((b) => b.innings === n);
     const final = own.at(-1);
-    if (final)
+    if (final) {
       scorecard.push({
         number: n,
         team: teamsFor(state, edition, n)[0],
         score: final.score,
+        complete: wholeInnings(balls, own),
         ...foldInnings(own),
       });
+    }
   }
   const current = scorecard.find((i) => i.number === number);
 
-  // Figures are only right if the held balls reach back to the start of this innings.
-  const opening = inEdition.find((b) => b.innings === number);
-  const before = opening && balls[balls.indexOf(opening) - 1];
-  const complete =
-    !!opening &&
-    (opening.editionStart === true || (before?.inningsEnd === true && before.seq === opening.seq - 1));
+  const complete = current?.complete === true;
   const fresh = snapshot && snapshot.editionId === edition && snapshot.innings === number;
   const exact = fresh && (!last || snapshot.seq >= last.seq);
 

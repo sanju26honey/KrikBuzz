@@ -35,7 +35,8 @@ export function chaseLine(view: MatchView): string {
   const need = score.target - score.runs;
   const left = 120 - score.legalBalls;
   if (need <= 0) return 'Target reached';
-  if (left === 0 || score.wickets === 10) return `Fell ${need} short`;
+  // An admin can also end an innings early.
+  if (left === 0 || view.status === 'innings_break') return `Fell ${need} short`;
   return `Need ${need} from ${left} balls`;
 }
 

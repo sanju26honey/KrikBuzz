@@ -48,7 +48,10 @@ export function Scorecard({ innings }: { innings: InningsView[] }) {
               {inn.score.runs}/{inn.score.wickets} ({oversText(inn.score.legalBalls)})
             </span>
           </h2>
-          <table className="mt-2 w-full">
+          {!inn.complete && (
+            <p className="text-muted-foreground py-4">Figures appear once the earlier balls have loaded.</p>
+          )}
+          <table className="mt-2 w-full" hidden={!inn.complete}>
             <caption className="sr-only">Batting</caption>
             <Head
               first="Batter"
@@ -74,8 +77,10 @@ export function Scorecard({ innings }: { innings: InningsView[] }) {
               ))}
             </tbody>
           </table>
-          <p className="border-t py-2 text-sm">Extras: {inn.extras}</p>
-          <table className="w-full">
+          <p className="border-t py-2 text-sm" hidden={!inn.complete}>
+            Extras: {inn.extras}
+          </p>
+          <table className="w-full" hidden={!inn.complete}>
             <caption className="sr-only">Bowling</caption>
             <Head
               first="Bowler"
