@@ -1,17 +1,8 @@
 import { ServerMessage, type TimelineEntry, TimelineMsg } from '@krikbuzz/contracts';
-import { Redis } from 'ioredis';
+import { connect } from './redis.js';
 
 const channel = (matchId: string): string => `ev:${matchId}`;
 const key = (matchId: string): string => `tl:${matchId}`;
-
-function connect(url: string): Redis {
-  const redis = new Redis(url, { maxRetriesPerRequest: 1 });
-  // ioredis reconnects by itself; without a listener the error would be thrown.
-  redis.on('error', (error) => {
-    console.error(`redis: ${error.message}`);
-  });
-  return redis;
-}
 
 export interface TimelinePublisher {
   publish(matchId: string, epochId: number, entries: readonly TimelineEntry[]): Promise<void>;
@@ -31,6 +22,8 @@ const EVENTS = new Set<ServerMessage['type']>([
   'chat',
   'chat_retract',
   'slow_mode',
+  'commentary',
+  'innings_summary',
 ]);
 
 export function createEventPublisher(url: string): EventPublisher {

@@ -7,6 +7,7 @@ import { ChatService } from '../src/chat-service.js';
 import { MatchService } from '../src/match-service.js';
 import { blockedReason, isAbusive } from '../src/moderation.js';
 import { PredictionService } from '../src/prediction-service.js';
+import { llmServices } from './llm-services.js';
 import { createMemoryStore } from './memory-store.js';
 
 const URL = '/api/matches/demo/chat';
@@ -31,7 +32,14 @@ async function setup() {
     },
   });
   const predictions = new PredictionService({ matches, store, now: clock });
-  const app = await buildApp({ auth, matches, predictions, chat, now: clock });
+  const app = await buildApp({
+    auth,
+    matches,
+    predictions,
+    chat,
+    ...llmServices(matches, store, clock),
+    now: clock,
+  });
 
   const fan = async (name: string) => {
     const user = { email: `${name}@krikbuzz.test`, password: 'password123', name };

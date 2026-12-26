@@ -53,6 +53,13 @@ export class Hub {
     }
   }
 
+  /** Matches with at least one fan on their own socket; the lobby does not count. */
+  watchedMatches(): Set<string> {
+    const watched = new Set<string>();
+    for (const { matchId } of this.sessions.values()) if (matchId !== LOBBY_ID) watched.add(matchId);
+    return watched;
+  }
+
   get connections(): number {
     return this.sessions.size;
   }

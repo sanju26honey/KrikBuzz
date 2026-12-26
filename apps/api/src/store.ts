@@ -1,4 +1,4 @@
-import type { PredictionBucket, Role, TimelineEntry } from '@krikbuzz/contracts';
+import type { InningsSummary, PredictionBucket, Role, TimelineEntry } from '@krikbuzz/contracts';
 import type { MatchConfig } from '@krikbuzz/engine';
 
 export interface UserRecord {
@@ -53,6 +53,11 @@ export interface ChatRecord extends NewChat {
   retracted: boolean;
 }
 
+export interface SummaryRecord extends InningsSummary {
+  /** `{provider}:{model}` that wrote it. */
+  provider: string;
+}
+
 /** Everything the API keeps in the database. */
 export interface Store {
   findUserByEmail(email: string): Promise<UserRecord | undefined>;
@@ -87,4 +92,7 @@ export interface Store {
   addReport(messageId: string, userId: string): Promise<void>;
   /** false if it was already retracted. */
   retractChat(id: string): Promise<boolean>;
+  findSummary(editionId: string, innings: 1 | 2): Promise<InningsSummary | undefined>;
+  /** The first summary of an innings stays. */
+  saveSummary(summary: SummaryRecord): Promise<void>;
 }

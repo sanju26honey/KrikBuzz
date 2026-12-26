@@ -3,6 +3,7 @@ import type {
   Ball,
   ChatHistoryResponse,
   ChatMessage,
+  InningsSummary,
   MatchState,
   MatchSummary,
   PredictionBucket,
@@ -21,6 +22,8 @@ const HISTORY = 400;
 /** Past this age a cached copy is not worth replaying from: fetch afresh instead. */
 const RESUME_MS = 15 * 60 * 1000;
 const MAX_IN_MEMORY = 900;
+/** Rewritten commentary lines remembered, so a later refetch does not bring the template back. */
+const MAX_LINES = 200;
 
 export interface LiveState {
   matchId: string;
@@ -38,6 +41,8 @@ export interface LiveState {
   /** Counts settlements announced, so the picks and the board are fetched again. */
   results: number;
   chat: ChatState;
+  /** Innings summaries, by `{editionId}/{innings}`. */
+  summaries: Record<string, InningsSummary>;
   /** The wait between two chat messages; 0 when slow mode is off. */
   slowSeconds: number;
   /** Counts hub connections: messages sent while disconnected have to be fetched again. */
@@ -75,6 +80,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     crowd: {},
     results: 0,
     chat: emptyChat,
+    summaries: {},
     slowSeconds: 0,
     connects: 0,
   }));
@@ -91,6 +97,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
   let failedFrom: number | undefined;
   let asking = false;
   let unsaved: Ball[] = [];
+  const lines = new Map<number, string>();
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   const save = (): void => {
@@ -102,8 +109,12 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     void saveMatch({ matchId, epochId, savedAt: updatedAt, openedAt: deps.now(), battingFirst }, balls);
   };
 
-  const add = (incoming: Ball[]): void => {
-    if (incoming.length === 0) return;
+  const add = (balls: Ball[]): void => {
+    if (balls.length === 0) return;
+    const incoming = balls.map((ball) => {
+      const line = lines.get(ball.seq);
+      return line === undefined ? ball : { ...ball, commentary: line };
+    });
     store.setState((s) => ({ balls: mergeBalls(s.balls, incoming), updatedAt: deps.now() }));
     unsaved.push(...incoming);
     saveTimer ??= setTimeout(save, 1000);
@@ -163,8 +174,18 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
   const reset = (): void => {
     unsaved = [];
     failedFrom = undefined;
-    store.setState({ balls: [], battingFirst: {}, historyFailed: false });
+    lines.clear();
+    store.setState({ balls: [], battingFirst: {}, historyFailed: false, summaries: {} });
     void wipeMatch(matchId);
+  };
+
+  const addSummaries = (summaries: readonly InningsSummary[]): void => {
+    store.setState((s) => ({
+      summaries: {
+        ...s.summaries,
+        ...Object.fromEntries(summaries.map((one) => [`${one.editionId}/${one.innings}`, one])),
+      },
+    }));
   };
 
   const onMessage = (message: ServerMessage): void => {
@@ -189,11 +210,20 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
         if (!(message.editionId in store.getState().battingFirst)) void askTeams();
         break;
       }
-      case 'commentary':
-        store.setState((s) => ({
-          balls: s.balls.map((b) => (b.seq === message.seq ? { ...b, commentary: message.text } : b)),
-        }));
+      case 'commentary': {
+        // May arrive just before its ball: the line is then applied when the ball does.
+        lines.set(message.seq, message.text);
+        const [oldest] = lines.keys();
+        if (lines.size > MAX_LINES && oldest !== undefined) lines.delete(oldest);
+        const ball = store.getState().balls.find((b) => b.seq === message.seq);
+        if (ball) add([ball]);
         break;
+      }
+      case 'innings_summary': {
+        const { editionId, innings, summary, highlights } = message;
+        addSummaries([{ editionId, innings, summary, highlights }]);
+        break;
+      }
       case 'prediction_window': {
         const { crowdSplit } = message;
         if (crowdSplit) store.setState((s) => ({ crowd: { ...s.crowd, [overKey(message)]: crowdSplit } }));
@@ -265,6 +295,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
   return {
     store,
     chat,
+    addSummaries,
     start: () => void start(),
     /** Fetches the edition's earlier balls again after a failure. */
     retry: () => {

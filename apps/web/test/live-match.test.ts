@@ -75,6 +75,24 @@ describe('live match', () => {
     t.match.stop();
   });
 
+  it('keeps rewritten commentary and summaries, whichever arrives first', async () => {
+    const t = harness();
+    await vi.waitFor(() => {
+      expect(t.socket()).toBeDefined();
+    });
+    t.socket().onMessage({ type: 'commentary', seq: 3, text: 'Early line.' });
+    t.socket().onMessage(balls[3]!);
+    t.socket().onMessage(balls[4]!);
+    t.socket().onMessage({ type: 'commentary', seq: 4, text: 'Late line.' });
+    // A refetch of the same ball must not bring the template back.
+    t.socket().onMessage(balls[4]!);
+    expect(t.match.store.getState().balls.map((b) => b.commentary)).toEqual(['Early line.', 'Late line.']);
+    const summary = { editionId: 'demo:1:1', innings: 1 as const, summary: 's', highlights: ['a', 'b', 'c'] };
+    t.socket().onMessage({ type: 'innings_summary', ...summary });
+    expect(t.match.store.getState().summaries).toEqual({ 'demo:1:1/1': summary });
+    t.match.stop();
+  });
+
   it('can be stopped and started again, as React does in development', async () => {
     const openSocket = vi.fn(() => () => undefined);
     const match = createLiveMatch('demo', {
@@ -122,6 +140,7 @@ describe('figures with balls missing', () => {
     crowd: {},
     results: 0,
     chat: emptyChat,
+    summaries: {},
     slowSeconds: 0,
     connects: 0,
   });

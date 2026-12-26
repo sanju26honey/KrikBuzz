@@ -1,5 +1,14 @@
 import { TimelineEntry } from '@krikbuzz/contracts';
-import { chatMessages, chatReports, type Db, matches, predictions, timeline, users } from '@krikbuzz/db';
+import {
+  chatMessages,
+  chatReports,
+  type Db,
+  inningsSummaries,
+  matches,
+  predictions,
+  timeline,
+  users,
+} from '@krikbuzz/db';
 import { and, asc, desc, eq, gte, isNull, lt, type SQL, sql } from 'drizzle-orm';
 import type { OverKey, Store } from './store.js';
 
@@ -187,6 +196,17 @@ export function createDbStore(db: Db): Store {
         .where(and(eq(chatMessages.id, Number(id)), eq(chatMessages.status, 'visible')))
         .returning({ id: chatMessages.id });
       return rows.length > 0;
+    },
+    async findSummary(editionId, innings) {
+      const [row] = await db
+        .select()
+        .from(inningsSummaries)
+        .where(and(eq(inningsSummaries.editionId, editionId), eq(inningsSummaries.innings, innings)))
+        .limit(1);
+      return row && { editionId, innings, summary: row.summary, highlights: row.highlights };
+    },
+    async saveSummary(summary) {
+      await db.insert(inningsSummaries).values(summary).onConflictDoNothing();
     },
   };
 }
