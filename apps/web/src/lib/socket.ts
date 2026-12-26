@@ -1,5 +1,5 @@
 /** A `/ws` connection that keeps itself open: backoff with full jitter, silence watchdog, instant retry. */
-import { type ServerMessage, ServerMessage as Schema, WS_CLOSE } from '@krikbuzz/contracts';
+import { LIMITS, type ServerMessage, ServerMessage as Schema, WS_CLOSE } from '@krikbuzz/contracts';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting' | 'offline' | 'rejected';
 
@@ -20,6 +20,21 @@ export interface SocketOptions {
 
 export function defaultSocketUrl(): string {
   return process.env.NEXT_PUBLIC_WS_URL ?? `ws://${globalThis.location.hostname}:8081`;
+}
+
+/**
+ * How long a ball took to reach the screen (decision 26). Two frames: the first callback runs before the
+ * paint, the second after it. A hidden page paints nothing, so it reports nothing.
+ */
+function reportPaint(socket: WebSocket, seq: number, received: number): void {
+  const frame = globalThis.requestAnimationFrame as typeof requestAnimationFrame | undefined;
+  if (!frame || globalThis.document.visibilityState === 'hidden') return;
+  frame(() => {
+    frame(() => {
+      const paintMs = Math.min(60_000, performance.now() - received);
+      if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'ack', seq, paintMs }));
+    });
+  });
 }
 
 export function openSocket(options: SocketOptions): () => void {
@@ -76,8 +91,15 @@ export function openSocket(options: SocketOptions): () => void {
       }
       const parsed = Schema.safeParse(json);
       if (!parsed.success) return;
-      if (parsed.data.type === 'ping') next.send(JSON.stringify({ type: 'pong', ts: parsed.data.ts }));
-      else options.onMessage(parsed.data);
+      if (parsed.data.type === 'ping') {
+        next.send(JSON.stringify({ type: 'pong', ts: parsed.data.ts }));
+        return;
+      }
+      const received = performance.now();
+      options.onMessage(parsed.data);
+      if (parsed.data.type === 'ball' && parsed.data.seq % LIMITS.ackEvery === 0) {
+        reportPaint(next, parsed.data.seq, received);
+      }
     };
     next.onclose = (event) => {
       if (event.code === WS_CLOSE.badRequest) {

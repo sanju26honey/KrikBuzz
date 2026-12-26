@@ -38,6 +38,14 @@ export interface LlmResult<T> {
   provider: string;
 }
 
+export interface ProviderStats {
+  provider: string;
+  answered: number;
+  failed: number;
+  /** Skipped because its budget was spent. */
+  overBudget: number;
+}
+
 interface Breaker {
   openUntil: number;
   failures: number;
@@ -46,6 +54,7 @@ interface Breaker {
 /** Tries each provider in order. It never throws for a provider's sake: undefined means "use the template". */
 export class LlmChain {
   private readonly breakers = new Map<string, Breaker>();
+  private readonly counts = new Map<string, ProviderStats>();
   private readonly governor: Governor;
   private readonly now: () => number;
   private readonly timeoutMs: number;
@@ -57,6 +66,17 @@ export class LlmChain {
     this.now = options.now ?? Date.now;
     this.governor = options.governor ?? new Governor(undefined, this.now);
     this.timeoutMs = options.timeoutMs ?? CALL_TIMEOUT_MS;
+  }
+
+  /** Calls so far, per provider in the chain's order. */
+  stats(): ProviderStats[] {
+    return this.entries.map(({ provider }) => ({ ...this.count(provider.name) }));
+  }
+
+  private count(provider: string): ProviderStats {
+    let count = this.counts.get(provider);
+    if (!count) this.counts.set(provider, (count = { provider, answered: 0, failed: 0, overBudget: 0 }));
+    return count;
   }
 
   async run<T>(request: LlmRequest, options: RunOptions<T>): Promise<LlmResult<T> | undefined> {
@@ -83,7 +103,10 @@ export class LlmChain {
     for (let tries = 0; tries < 2; tries++) {
       const left = deadline - this.now();
       if (left <= 0 || breaker.openUntil > this.now()) return undefined;
-      if (!(await this.governor.take(name, limits, share))) return undefined;
+      if (!(await this.governor.take(name, limits, share))) {
+        this.count(name).overBudget += 1;
+        return undefined;
+      }
 
       // An object, so the callback's write is seen by the type checker.
       const sent = { tokens: false };
@@ -99,6 +122,7 @@ export class LlmChain {
             }),
         });
       } catch (error) {
+        this.count(name).failed += 1;
         if (sent.tokens) onReset?.();
         console.warn(`llm: ${name}: ${error instanceof Error ? error.message : String(error)}`);
         const status = error instanceof LlmError ? error.status : undefined;
@@ -118,8 +142,11 @@ export class LlmChain {
       }
       breaker.failures = 0;
       try {
-        return { value: parse(text), provider: name };
+        const value = parse(text);
+        this.count(name).answered += 1;
+        return { value, provider: name };
       } catch {
+        this.count(name).failed += 1;
         // An answer we cannot use: asking the same model again would rarely help.
         if (sent.tokens) onReset?.();
         console.warn(`llm: ${name}: unusable answer`);

@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { Ball, ServerMessage, WS_CLOSE } from '@krikbuzz/contracts';
+import { Ball, HubStatus, ServerMessage, WS_CLOSE } from '@krikbuzz/contracts';
+import { createEventPublisher } from '@krikbuzz/core';
 import { defaultMatches } from '@krikbuzz/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { HubServer } from '../src/server.js';
@@ -75,9 +76,15 @@ describe.skipIf(!server)('/ws contract', () => {
 describe.skipIf(!server)('two hub processes', () => {
   const processes: ChildProcess[] = [];
 
-  async function startProcess(): Promise<number> {
+  async function startProcess(extra: NodeJS.ProcessEnv = {}): Promise<number> {
     const child = spawn(process.execPath, [fileURLToPath(new URL('../dist/main.js', import.meta.url))], {
-      env: { ...process.env, PORT: '0', MATCH_EPOCH_MS: String(EPOCH), MATCH_INTERVAL_MS: String(INTERVAL) },
+      env: {
+        ...process.env,
+        PORT: '0',
+        MATCH_EPOCH_MS: String(EPOCH),
+        MATCH_INTERVAL_MS: String(INTERVAL),
+        ...extra,
+      },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     processes.push(child);
@@ -89,10 +96,39 @@ describe.skipIf(!server)('two hub processes', () => {
     for (const child of processes) child.kill();
   });
 
+  const withoutStamp = (got: Ball[]) => got.map(({ hubTs: _, ...ball }) => ball);
+
   it('send identical balls for the same seq range', async () => {
     const ports = [await startProcess(), await startProcess()];
     const [a, b] = await Promise.all(ports.map((port) => balls(port, 'matchId=demo&since=0', 500)));
-    const withoutStamp = (got: Ball[]) => got.map(({ hubTs: _, ...ball }) => ball);
     expect(withoutStamp(a!)).toEqual(withoutStamp(b!));
   });
+
+  it('keep sending balls with Redis unreachable, and say so', async () => {
+    const port = await startProcess({ REDIS_URL: 'redis://127.0.0.1:1' });
+    contiguousFrom(101, await balls(port, 'matchId=demo&since=100', 520));
+    const response = await fetch(`http://127.0.0.1:${port}/status`);
+    expect(HubStatus.parse(await response.json()).events).toBe('down');
+    expect(await (await fetch(`http://127.0.0.1:${port}/health`)).json()).toEqual({ status: 'ok' });
+  });
+
+  // Needs Redis: a service container in CI, or the devbox when its URL is exported.
+  it.skipIf(!process.env['REDIS_URL'])(
+    'stay identical through an admin override',
+    async () => {
+      const [demo] = defaultMatches({ epochMs: EPOCH, intervalMs: INTERVAL });
+      const ports = [await startProcess(), await startProcess()];
+      // Far enough ahead that both hubs have it before the ball is due.
+      const fromSeq = Math.floor((Date.now() - EPOCH) / INTERVAL) + 30;
+      const publisher = createEventPublisher(process.env['REDIS_URL']!);
+      await publisher.publish('demo', demo!.epochId, [{ kind: 'inject', fromSeq, inject: 'six' }]);
+      publisher.close();
+
+      const read = (port: number) => balls(port, `matchId=demo&since=${fromSeq - 20}`, 60);
+      const [a, b] = await Promise.all(ports.map(read));
+      expect(withoutStamp(a!)).toEqual(withoutStamp(b!));
+      expect(a!.find((ball) => ball.seq === fromSeq)?.runs).toBe(6);
+    },
+    30_000,
+  );
 });

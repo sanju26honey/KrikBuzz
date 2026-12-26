@@ -45,6 +45,19 @@ const Env = z
     VAPID_PUBLIC_KEY: z.string().min(1).optional(),
     VAPID_PRIVATE_KEY: z.string().min(1).optional(),
     VAPID_SUBJECT: z.url({ protocol: /^(mailto|https)$/ }).optional(),
+    /** The hubs `/status` asks, as `name=url,name=url`. */
+    HUB_URLS: list('')
+      .transform((entries) =>
+        entries.map((entry) => {
+          const at = entry.indexOf('=');
+          return { name: entry.slice(0, at).trim(), url: entry.slice(at + 1).trim() };
+        }),
+      )
+      .pipe(z.array(z.object({ name: z.string().min(1), url: z.url({ protocol: /^https?$/ }) }))),
+    /** For the command count on `/status` (Upstash's management API); all three or none. */
+    UPSTASH_EMAIL: z.string().min(1).optional(),
+    UPSTASH_API_KEY: z.string().min(1).optional(),
+    UPSTASH_DATABASE_ID: z.string().min(1).optional(),
     MATCH_EPOCH_MS: z.coerce.number().int().nonnegative().optional(),
     MATCH_INTERVAL_MS: z.coerce.number().int().min(50).max(3000).optional(),
   })
@@ -56,6 +69,12 @@ const Env = z
       new Set([e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT].map((v) => v === undefined)).size ===
       1,
     { error: 'set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT together, or none of them' },
+  )
+  .refine(
+    (e) =>
+      new Set([e.UPSTASH_EMAIL, e.UPSTASH_API_KEY, e.UPSTASH_DATABASE_ID].map((v) => v === undefined))
+        .size === 1,
+    { error: 'set UPSTASH_EMAIL, UPSTASH_API_KEY and UPSTASH_DATABASE_ID together, or none of them' },
   );
 export type Env = z.infer<typeof Env>;
 

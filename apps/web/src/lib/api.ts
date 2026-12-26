@@ -19,6 +19,7 @@ import {
   PushUnsubscribeResponse,
   ReportResponse,
   type SignupRequest,
+  StatusResponse,
   SummariesResponse,
   VoiceAskResponse,
 } from '@krikbuzz/contracts';
@@ -126,6 +127,10 @@ export async function subscribePush(body: PushSubscribeRequest, token?: string):
 
 export async function unsubscribePush(matchId: string, endpoint: string): Promise<void> {
   PushUnsubscribeResponse.parse(await call('/api/push/unsubscribe', { body: { matchId, endpoint } }));
+}
+
+export async function fetchStatus(): Promise<StatusResponse> {
+  return StatusResponse.parse(await get('/api/status'));
 }
 
 /** A recorded question; slow, as it is transcribed before it is answered. */

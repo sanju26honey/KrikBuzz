@@ -1,0 +1,11 @@
+# Deployed in milestone 10: `wrangler deploy`, after setting the three URLs and `wrangler secret put EDGE_KEY`
+# (the same value as on the API and both hubs).
+name = "krikbuzz"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+API_URL = "https://krikbuzz-api.onrender.com"
+HUB_A_URL = "https://krikbuzz-hub-a.onrender.com"
+HUB_B_URL = "https://krikbuzz-hub-b.onrender.com"

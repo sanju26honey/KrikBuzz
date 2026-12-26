@@ -36,6 +36,11 @@ export default tseslint.config(
     },
   },
   {
+    // k6 runs these, with its own globals.
+    files: ['infra/k6/**/*.js'],
+    languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', setTimeout: 'readonly' } },
+  },
+  {
     files: ['**/*.js', '**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
   },

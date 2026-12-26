@@ -182,3 +182,10 @@ test('turns match alerts on, and shows one that arrives', async ({ page, context
   await toggle.click();
   await expect(toggle).not.toBeChecked();
 });
+
+test('shows the health of the hub and the API', async ({ page }) => {
+  await page.goto('/status');
+  const hub = page.getByRole('region', { name: 'Hub a' });
+  await expect(hub.getByText('Up', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'API' })).toContainText('Upstash commands');
+});

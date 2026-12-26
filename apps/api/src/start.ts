@@ -20,6 +20,7 @@ import { SummaryService } from './llm/summary-service.js';
 import { MatchService } from './match-service.js';
 import { PredictionService } from './prediction-service.js';
 import { PushService } from './push/service.js';
+import { StatusService } from './status-service.js';
 import { webPushSender } from './push/web-push.js';
 import type { Store } from './store.js';
 import { VoiceService } from './voice-service.js';
@@ -112,6 +113,18 @@ export async function startApi(env: Env, store: Store): Promise<() => Promise<vo
     });
   }, 1000);
 
+  const { UPSTASH_EMAIL: email, UPSTASH_API_KEY: apiKey, UPSTASH_DATABASE_ID: databaseId } = env;
+  const status = new StatusService({
+    matches,
+    chain,
+    push,
+    hubs: env.HUB_URLS,
+    edgeKey: env.EDGE_KEY,
+    ...(email === undefined || apiKey === undefined || databaseId === undefined
+      ? {}
+      : { upstash: { email, apiKey, databaseId } }),
+  });
+
   const app = await buildApp({
     auth,
     matches,
@@ -121,6 +134,7 @@ export async function startApi(env: Env, store: Store): Promise<() => Promise<vo
     summaries,
     voice,
     push,
+    status,
     webOrigin: env.WEB_ORIGIN,
     edgeKey: env.EDGE_KEY,
     logger: true,

@@ -56,6 +56,7 @@ export function subscribeTimelines(
   matches: readonly { id: string; epochId: number }[],
   apply: (matchId: string, entries: TimelineEntry[]) => void,
   forward?: (matchId: string, message: string) => void,
+  connected?: (up: boolean) => void,
 ): () => void {
   const subscriber = connect(url);
   const reader = connect(url);
@@ -90,7 +91,11 @@ export function subscribeTimelines(
   subscriber.on('message', (name, raw) => {
     receive(name.slice('ev:'.length), raw);
   });
+  subscriber.on('close', () => {
+    connected?.(false);
+  });
   subscriber.on('ready', () => {
+    connected?.(true);
     void load().catch((error: unknown) => {
       console.error('redis: could not load timelines', error);
     });

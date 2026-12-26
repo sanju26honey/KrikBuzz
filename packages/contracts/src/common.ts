@@ -52,4 +52,6 @@ export const LIMITS = {
   ballsPageMax: 5000,
   wsBacklogMax: 5000,
   snapshotRecentBalls: 12,
+  /** Fans report the paint time of every 20th delivery (decision 26). */
+  ackEvery: 20,
 } as const;

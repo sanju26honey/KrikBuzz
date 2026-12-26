@@ -1,11 +1,14 @@
 import {
   LIMITS,
+  type HubStatus,
   LOBBY_ID,
+  parseClientMessage,
   WS_CLOSE,
   type ServerMessage,
   type TimelineEntry,
   type WsQuery,
 } from '@krikbuzz/contracts';
+import { Histogram } from '@krikbuzz/core';
 import type { MatchConfig } from '@krikbuzz/engine';
 import { MatchFeed } from './feed.js';
 
@@ -30,6 +33,9 @@ interface Session {
   matchId: string;
   /** Set while catching up: the next `seq` to send directly. Unset once subscribed to the live topic. */
   cursor?: number;
+  /** The last ping answered and ball acked, so one fan cannot flood the latency figures. */
+  ponged?: number;
+  acked?: number;
 }
 
 export const SLOW_CONSUMER_BYTES = 1024 * 1024;
@@ -44,9 +50,15 @@ export class Hub {
   private readonly feeds = new Map<string, MatchFeed>();
   private readonly sessions = new Map<Client, Session>();
   private readonly now: () => number;
+  private readonly startedAt: number;
+  private pingedAt = -1;
+  private ballsPublished = 0;
+  private slowConsumersClosed = 0;
+  readonly latency = { tick: new Histogram(), network: new Histogram(), paint: new Histogram() };
 
   constructor(private readonly options: HubOptions) {
     this.now = options.now ?? Date.now;
+    this.startedAt = this.now();
     const ringSize = options.ringSize ?? LIMITS.wsBacklogMax;
     for (const config of options.matches) {
       this.feeds.set(config.id, new MatchFeed(config, this.now(), ringSize));
@@ -110,6 +122,42 @@ export class Hub {
     if (session && feed) this.pump(session, feed);
   }
 
+  /** A frame from a fan: only latency reports are used. Reactions are accepted and ignored. */
+  message(client: Client, raw: string): void {
+    const session = this.sessions.get(client);
+    const message = session && parseClientMessage(raw);
+    if (!message) return;
+    if (message.type === 'pong') {
+      if (message.ts !== this.pingedAt || session.ponged === message.ts) return;
+      session.ponged = message.ts;
+      this.latency.network.record((this.now() - message.ts) / 2);
+    } else if (message.type === 'ack') {
+      const head = this.feeds.get(session.matchId)?.head;
+      if (head === undefined || message.seq > head || message.seq % LIMITS.ackEvery !== 0) return;
+      if (message.seq <= (session.acked ?? -1)) return;
+      session.acked = message.seq;
+      this.latency.paint.record(message.paintMs);
+    }
+  }
+
+  /** The figures behind `/status` and `/metrics`; the server adds what only it knows. */
+  status(): Omit<HubStatus, 'hubId' | 'refusedByIpCap' | 'events'> {
+    const viewers = new Map<string, number>();
+    for (const { matchId } of this.sessions.values()) viewers.set(matchId, (viewers.get(matchId) ?? 0) + 1);
+    return {
+      uptimeSeconds: Math.floor((this.now() - this.startedAt) / 1000),
+      connections: this.sessions.size,
+      matches: [...this.feeds].map(([id, feed]) => ({ id, seq: feed.head, viewers: viewers.get(id) ?? 0 })),
+      ballsPublished: this.ballsPublished,
+      slowConsumersClosed: this.slowConsumersClosed,
+      latency: {
+        tick: this.latency.tick.summary(),
+        network: this.latency.network.summary(),
+        paint: this.latency.paint.summary(),
+      },
+    };
+  }
+
   close(client: Client): void {
     this.sessions.delete(client);
   }
@@ -140,13 +188,19 @@ export class Hub {
       const fresh = feed.advance(now);
       if (fresh.length === 0) continue;
       moved = true;
-      for (const json of fresh) this.options.publish(matchTopic(matchId), json);
+      for (const [i, json] of fresh.entries()) {
+        this.options.publish(matchTopic(matchId), json);
+        const due = feed.engine.timeOf(feed.head - fresh.length + 1 + i);
+        this.latency.tick.record(this.now() - due);
+        this.ballsPublished += 1;
+      }
       // Catching-up clients are not subscribed yet, so this cannot send them a ball twice.
       for (const session of this.sessions.values()) {
         if (session.matchId !== matchId) continue;
         if (session.cursor !== undefined) this.pump(session, feed);
         else if (session.client.bufferedBytes() > SLOW_CONSUMER_BYTES) {
           this.sessions.delete(session.client);
+          this.slowConsumersClosed += 1;
           session.client.close(WS_CLOSE.slowConsumer, 'slow consumer');
         }
       }
@@ -164,7 +218,8 @@ export class Hub {
   }
 
   ping(): void {
-    const message: ServerMessage = { type: 'ping', ts: this.now() };
+    this.pingedAt = this.now();
+    const message: ServerMessage = { type: 'ping', ts: this.pingedAt };
     for (const { client } of this.sessions.values()) send(client, message);
   }
 

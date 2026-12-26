@@ -160,6 +160,12 @@ export function Home() {
             ))}
           </ul>
         )}
+        <Link
+          href="/status"
+          className="text-muted-foreground mt-4 inline-flex h-11 items-center text-sm underline"
+        >
+          Server status
+        </Link>
       </main>
     </>
   );

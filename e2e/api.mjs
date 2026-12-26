@@ -8,6 +8,8 @@ process.env.JWT_SECRET ??= 'e2e-only-secret-that-is-at-least-32-chars';
 process.env.VAPID_PUBLIC_KEY ??= keys.publicKey;
 process.env.VAPID_PRIVATE_KEY ??= keys.privateKey;
 process.env.VAPID_SUBJECT ??= 'mailto:e2e@krikbuzz.invalid';
+// For `/status`.
+process.env.HUB_URLS ??= 'a=http://localhost:8081';
 
 if (process.env.DATABASE_URL) {
   await import('../apps/api/dist/main.js');

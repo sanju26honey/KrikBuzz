@@ -18,6 +18,7 @@ import {
   SignupRequest,
   SimulateRequest,
 } from '@krikbuzz/contracts';
+import { PROMETHEUS_TYPE } from '@krikbuzz/core';
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Auth } from './auth.js';
@@ -29,6 +30,7 @@ import type { MatchService } from './match-service.js';
 import type { PredictionService } from './prediction-service.js';
 import type { PushService } from './push/service.js';
 import { RateLimiter } from './rate-limit.js';
+import type { StatusService } from './status-service.js';
 import type { VoiceService } from './voice-service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -50,6 +52,8 @@ export interface AppOptions {
   voice: VoiceService;
   /** Unset without VAPID keys: the push routes then answer 404. */
   push?: PushService | undefined;
+  /** Without it there is no `/api/status` or `/metrics`. */
+  status?: StatusService | undefined;
   webOrigin?: string | undefined;
   edgeKey?: string | undefined;
   logger?: boolean;
@@ -95,7 +99,7 @@ function eventStream(reply: FastifyReply) {
 }
 
 export async function buildApp(options: AppOptions) {
-  const { auth, matches, predictions, chat, ask, summaries, voice, push, edgeKey } = options;
+  const { auth, matches, predictions, chat, ask, summaries, voice, push, status, edgeKey } = options;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
   const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
 
@@ -121,9 +125,12 @@ export async function buildApp(options: AppOptions) {
     });
   }
 
-  /** The Worker's header is only trustworthy once the edge key has been checked. */
+  /**
+   * The router's header is only trustworthy once the edge key has been checked. It is not `CF-Connecting-IP`:
+   * Cloudflare overwrites that one between the Worker and the service.
+   */
   const clientIp = (request: FastifyRequest): string => {
-    const forwarded = request.headers['cf-connecting-ip'];
+    const forwarded = request.headers['x-client-ip'];
     return edgeKey !== undefined && typeof forwarded === 'string' ? forwarded : request.ip;
   };
 
@@ -142,6 +149,21 @@ export async function buildApp(options: AppOptions) {
   );
 
   app.get('/api/health', () => ({ status: 'ok' }));
+
+  if (status) {
+    app.addHook('onResponse', (request, reply, done) => {
+      status.observe(request.routeOptions.url ?? 'unmatched', reply.statusCode, reply.elapsedTime);
+      done();
+    });
+    app.get('/api/status', (_request, reply) => {
+      reply.header('cache-control', 'no-store');
+      return status.status();
+    });
+    app.get('/metrics', async (_request, reply) => {
+      const body = await status.metrics();
+      return reply.header('content-type', PROMETHEUS_TYPE).send(body);
+    });
+  }
 
   app.post('/api/auth/signup', (request) => {
     const body = parse(SignupRequest, request.body);
