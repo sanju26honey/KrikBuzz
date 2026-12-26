@@ -59,7 +59,7 @@ describe('voice input', () => {
     expect(h.onFail).not.toHaveBeenCalled();
   });
 
-  it('records instead once recognition has no service, and from then on', async () => {
+  it('records instead when recognition has no network', async () => {
     const voice = await load();
     const h = hearing();
     const listener = voice.listen(h);
@@ -73,9 +73,30 @@ describe('voice input', () => {
     expect((h.onClip.mock.calls[0]![0] as Blob).type).toBe('audio/mp4');
     expect(track.stop).toHaveBeenCalled();
     expect(h.onFail).not.toHaveBeenCalled();
+  });
 
+  /** Whether the next question went to a recogniser again. */
+  const usesRecognition = (voice: Awaited<ReturnType<typeof load>>) => {
+    const before = FakeRecognition.last;
     voice.listen(hearing()).cancel();
-    expect(FakeRecognition.last).toBe(recognition);
+    return FakeRecognition.last !== before;
+  };
+
+  it('tries recognition again after one network failure, not after two', async () => {
+    const voice = await load();
+    voice.listen(hearing());
+    FakeRecognition.last.onerror!({ error: 'network' });
+    expect(usesRecognition(voice)).toBe(true);
+    voice.listen(hearing());
+    FakeRecognition.last.onerror!({ error: 'network' });
+    expect(usesRecognition(voice)).toBe(false);
+  });
+
+  it('gives recognition up at once where there is no service', async () => {
+    const voice = await load();
+    voice.listen(hearing());
+    FakeRecognition.last.onerror!({ error: 'service-not-allowed' });
+    expect(usesRecognition(voice)).toBe(false);
   });
 
   it('stops recording by itself after 15 s', async () => {

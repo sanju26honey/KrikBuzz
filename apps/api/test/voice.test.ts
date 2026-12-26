@@ -12,7 +12,8 @@ import { llmServices } from './llm-services.js';
 import { createMemoryStore } from './memory-store.js';
 
 async function setup(transcriber: Transcriber | null = fakeTranscriber(), rpd = 100) {
-  const clock = () => 100 * 2500;
+  let now = 100 * 2500;
+  const clock = () => now;
   const store = createMemoryStore();
   const auth = new Auth({ store, jwtSecret: 'x'.repeat(32) });
   const matches = new MatchService({ matches: defaultMatches({ epochMs: 0 }), store, now: clock });
@@ -48,7 +49,12 @@ async function setup(transcriber: Transcriber | null = fakeTranscriber(), rpd = 
       headers: { ...headers, 'content-type': type },
       payload: body,
     });
-  return { post };
+  return {
+    post,
+    wait: (ms: number) => {
+      now += ms;
+    },
+  };
 }
 
 const reason = (response: { json: () => unknown }) => ErrorResponse.parse(response.json()).error;
@@ -98,6 +104,15 @@ describe('voice ask', () => {
     const eager = await setup();
     for (let i = 0; i < 5; i++) expect((await eager.post()).statusCode).toBe(200);
     expect((await eager.post()).statusCode).toBe(429);
+  });
+
+  it('gives each fan a daily share of the transcriptions', async () => {
+    const t = await setup();
+    for (let i = 0; i < 20; i++) {
+      expect((await t.post()).statusCode).toBe(200);
+      t.wait(61_000);
+    }
+    expect(reason(await t.post()).message).toContain('for today');
   });
 
   it('is unavailable without a key', async () => {

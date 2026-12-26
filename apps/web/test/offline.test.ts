@@ -3,7 +3,7 @@ import type { InningsSummary } from '@krikbuzz/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSummaries, saveSummaries, wipeMatch } from '../src/lib/db';
 import { createLiveMatch } from '../src/lib/live-match';
-import { onScreen, readPayload } from '../src/lib/notify';
+import { maySkip, onScreen, readPayload } from '../src/lib/notify';
 
 const summary = (n: number, innings: 1 | 2): InningsSummary => ({
   editionId: `demo:1:${n}`,
@@ -65,6 +65,11 @@ describe('match alerts in the service worker', () => {
     expect(onScreen(payload, [page('/match/demo', 'hidden')])).toBe(false);
     expect(onScreen(payload, [page('/match/jai-che'), page('/')])).toBe(false);
     expect(onScreen({ ...payload, always: true }, [page('/match/demo')])).toBe(false);
+  });
+
+  it('is never skipped on Apple devices, which drop a worker that stays silent', () => {
+    expect(maySkip('https://web.push.apple.com/abc')).toBe(false);
+    expect(maySkip('https://fcm.googleapis.com/fcm/send/abc')).toBe(true);
   });
 
   it('ignores a message it cannot read', () => {

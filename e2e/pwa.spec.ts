@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 
 /** Opens a match and waits until the service worker is in charge and the score is up. */
@@ -42,6 +43,15 @@ test('can be installed', async ({ page, request }) => {
   const { installabilityErrors } = await session.send('Page.getInstallabilityErrors');
   // Playwright's contexts are private windows, which cannot install anything.
   expect(installabilityErrors.filter((e) => e.errorId !== 'in-incognito')).toEqual([]);
+});
+
+test('moves between pages without reloading, with the worker in charge', async ({ page }) => {
+  await openMatch(page);
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  await page.getByRole('link', { name: 'All matches' }).click();
+  await page.getByRole('link', { name: / v / }).nth(1).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/JAI v CHE/);
+  expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true);
 });
 
 test('keeps the scorecard with no network and catches up when it returns', async ({ page, context }) => {
@@ -121,19 +131,20 @@ test('answers a spoken question, by the browser or by recording', async ({ page 
 test('turns match alerts on, and shows one that arrives', async ({ page, context, baseURL }) => {
   await context.grantPermissions(['notifications']);
   // A test browser has no push service to subscribe with, so the subscription is stood in for.
-  await page.addInitScript(() => {
+  await page.addInitScript((point) => {
     const subscription = {
       endpoint: 'https://fcm.googleapis.com/fcm/send/e2e',
       options: {},
       unsubscribe: () => Promise.resolve(true),
       toJSON: () => ({
         endpoint: 'https://fcm.googleapis.com/fcm/send/e2e',
-        keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) },
+        // A real point on P-256, which the API checks for.
+        keys: { p256dh: point, auth: 'a'.repeat(22) },
       }),
     } as unknown as PushSubscription;
     PushManager.prototype.getSubscription = () => Promise.resolve(subscription);
     PushManager.prototype.subscribe = () => Promise.resolve(subscription);
-  });
+  }, createECDH('prime256v1').generateKeys('base64url'));
   const worker = await context.newCDPSession(page);
   let registrationId = '';
   worker.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {

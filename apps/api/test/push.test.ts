@@ -9,7 +9,14 @@ import { ChatService } from '../src/chat-service.js';
 import { MatchService } from '../src/match-service.js';
 import { PredictionService } from '../src/prediction-service.js';
 import { eventsOf } from '../src/push/events.js';
-import { BUZZ_GAP_MS, isPushEndpoint, PushService, type Send, SUBSCRIPTION_MS } from '../src/push/service.js';
+import {
+  BUZZ_GAP_MS,
+  isPushEndpoint,
+  MAX_PER_ADDRESS,
+  PushService,
+  type Send,
+  SUBSCRIPTION_MS,
+} from '../src/push/service.js';
 import { webPushSender } from '../src/push/web-push.js';
 import { llmServices } from './llm-services.js';
 import { createMemoryStore } from './memory-store.js';
@@ -21,7 +28,8 @@ const eventful = (b: EngineBall) => eventsOf(engine, b).length > 0;
 /** The first delivery worth a notification, far enough in to start following before it. */
 const firstNews = played.find((b) => b.seq > 2 && eventful(b))!;
 
-const KEYS = { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) };
+const KEYS = { p256dh: createECDH('prime256v1').generateKeys('base64url'), auth: 'a'.repeat(22) };
+const IP = '203.0.113.7';
 const PHONE = 'https://fcm.googleapis.com/fcm/send/phone';
 const subscription = (endpoint = PHONE) => ({ endpoint, keys: KEYS });
 
@@ -93,9 +101,21 @@ describe('push service', () => {
     expect(isPushEndpoint('https://169.254.169.254/latest')).toBe(false);
   });
 
+  it('refuses a key nothing can be encrypted for, and too many from one address', async () => {
+    const t = await setup();
+    const bad = { endpoint: PHONE, keys: { ...KEYS, p256dh: 'B'.repeat(87) } };
+    await expect(t.push.subscribe({ matchId: 'demo', subscription: bad }, null, IP)).rejects.toThrow('key');
+    const device = (i: number) => ({ matchId: 'demo', subscription: subscription(`${PHONE}${i}`) });
+    for (let i = 0; i < MAX_PER_ADDRESS; i++) await t.push.subscribe(device(i), null, IP);
+    await expect(t.push.subscribe(device(-1), null, IP)).rejects.toThrow('this network');
+    // Renewing one of its own, and another address, still work.
+    await t.push.subscribe(device(0), null, IP);
+    await t.push.subscribe(device(-1), null, '203.0.113.8');
+  });
+
   it('sends the first news at once, then at most one buzz in 3 minutes, folding the rest', async () => {
     const t = await setup();
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     await t.run(firstNews.seq * INTERVAL + 20 * 60_000);
 
     const [first, second] = t.sent;
@@ -111,8 +131,8 @@ describe('push service', () => {
 
   it('keeps one gap per device across matches', async () => {
     const t = await setup();
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
-    await t.push.subscribe({ matchId: 'jai-che', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
+    await t.push.subscribe({ matchId: 'jai-che', subscription: subscription() }, null, IP);
     await t.run(t.clock() + 15 * 60_000);
     expect(new Set(t.sent.map((s) => s.payload.matchId))).toEqual(new Set(['demo', 'jai-che']));
     for (let i = 1; i < t.sent.length; i++) {
@@ -123,7 +143,7 @@ describe('push service', () => {
   it('says once that alerts are stopping after an hour, then forgets the device', async () => {
     const t = await setup();
     const start = t.clock();
-    const { expiresAt } = await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    const { expiresAt } = await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     expect(expiresAt).toBe(start + SUBSCRIPTION_MS);
     await t.run(start + SUBSCRIPTION_MS + 2 * BUZZ_GAP_MS);
     const stopping = t.sent.filter((s) => s.payload.always);
@@ -136,9 +156,9 @@ describe('push service', () => {
   it('stays on for another hour when renewed', async () => {
     const t = await setup();
     const start = t.clock();
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     await t.run(start + 50 * 60_000);
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     await t.run(start + 100 * 60_000);
     expect(t.sent.some((s) => s.payload.always)).toBe(false);
     expect(t.sent.at(-1)!.at).toBeGreaterThan(start + SUBSCRIPTION_MS);
@@ -146,7 +166,7 @@ describe('push service', () => {
 
   it('stops when turned off', async () => {
     const t = await setup();
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     await t.push.unsubscribe('demo', PHONE);
     await t.run(t.clock() + 10 * 60_000);
     expect(t.sent).toEqual([]);
@@ -155,7 +175,7 @@ describe('push service', () => {
 
   it.each([404, 410])('prunes a subscription the push service answers %i for', async (statusCode) => {
     const t = await setup(() => Promise.reject(Object.assign(new Error('gone'), { statusCode })));
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     await t.run(t.clock() + 10 * 60_000);
     expect(t.sender).toHaveBeenCalledTimes(1);
     expect(await t.store.listPushSubscriptions()).toEqual([]);
@@ -163,7 +183,7 @@ describe('push service', () => {
 
   it('keeps the subscription through a passing failure', async () => {
     const t = await setup(() => Promise.reject(Object.assign(new Error('busy'), { statusCode: 503 })));
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     await t.run(t.clock() + 10 * 60_000);
     expect(t.sender.mock.calls.length).toBeGreaterThan(1);
     expect(await t.store.listPushSubscriptions()).toHaveLength(1);
@@ -171,7 +191,7 @@ describe('push service', () => {
 
   it('follows its subscriptions again after a restart', async () => {
     const t = await setup();
-    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null);
+    await t.push.subscribe({ matchId: 'demo', subscription: subscription() }, null, IP);
     const restarted = t.service();
     await restarted.load();
     await t.run(t.clock() + 10 * 60_000, restarted);

@@ -247,7 +247,7 @@ export async function buildApp(options: AppOptions) {
     const body = parse(PushSubscribeRequest, request.body);
     const { authorization } = request.headers;
     const user = authorization === undefined ? undefined : await auth.verify(authorization);
-    return service.subscribe(body, user?.sub ?? null);
+    return service.subscribe(body, user?.sub ?? null, clientIp(request));
   });
   app.post('/api/push/unsubscribe', async (request) => {
     const service = pushService(request);

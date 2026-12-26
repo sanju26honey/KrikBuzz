@@ -20,6 +20,9 @@ type RecognitionClass = new () => Recognition;
 
 /** Set once the browser's recognition has failed for a reason that will not pass, as in some installed apps. */
 let recognitionBroken = false;
+/** Network failures in a row; one can be a passing fault. */
+let networkFailures = 0;
+const PASSING = new Set(['network', 'audio-capture']);
 
 function recognitionClass(): RecognitionClass | undefined {
   const found = window as {
@@ -126,6 +129,7 @@ export function listen(hearing: Hearing): Listener {
   recognition.lang = 'en-IN';
   recognition.onresult = (event) => {
     const words = event.results[0]?.[0]?.transcript.trim() ?? '';
+    networkFailures = 0;
     settle(() => {
       if (words) hearing.onWords(words);
       else hearing.onFail(SILENCE);
@@ -142,8 +146,9 @@ export function listen(hearing: Hearing): Listener {
         hearing.onFail(SILENCE);
       });
     else {
-      // No recognition service here: record instead, now and from now on.
-      recognitionBroken = true;
+      // Record instead: this once for a passing fault, from now on if there is no service here.
+      if (error === 'network') networkFailures += 1;
+      recognitionBroken = !PASSING.has(error) || networkFailures > 1;
       settle(() => {
         if (canRecord()) current = record(hearing);
         else hearing.onFail("Voice isn't working in this browser. Type your question.");

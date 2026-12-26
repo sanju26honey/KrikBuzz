@@ -6,7 +6,7 @@
  * and match alerts (decision 30). Match data is not cached here; IndexedDB holds it.
  */
 import { type PrecacheEntry, Serwist, type SerwistGlobalConfig } from 'serwist';
-import { onScreen, readPayload, showsMatch } from '../lib/notify';
+import { maySkip, onScreen, readPayload, showsMatch } from '../lib/notify';
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -19,8 +19,9 @@ declare const self: ServiceWorkerGlobalScope;
 const precacheEntries = self.__SW_MANIFEST;
 const serwist = new Serwist({
   ...(precacheEntries ? { precacheEntries } : {}),
-  // `?tab=` and `?alerts=` open the same page.
-  precacheOptions: { cleanupOutdatedCaches: true, ignoreURLParametersMatching: [/.*/] },
+  // `?tab=` and `?alerts=` open the same page. Nothing else is ignored: Next asks for a page's data at the
+  // same address with `?_rsc=`, which must not be answered with the page.
+  precacheOptions: { cleanupOutdatedCaches: true, ignoreURLParametersMatching: [/^tab$/, /^alerts$/] },
   skipWaiting: true,
   clientsClaim: true,
 });
@@ -33,7 +34,8 @@ self.addEventListener('push', (event) => {
   if (!payload) return;
   event.waitUntil(
     (async () => {
-      if (onScreen(payload, await pages())) return;
+      const held = await self.registration.pushManager.getSubscription();
+      if (maySkip(held?.endpoint) && onScreen(payload, await pages())) return;
       const { title, body, tag, url } = payload;
       await self.registration.showNotification(title, {
         body,

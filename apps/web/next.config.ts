@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import withSerwistInit from '@serwist/next';
 import { defaultMatches } from '@krikbuzz/engine';
 import type { NextConfig } from 'next';
@@ -15,9 +16,19 @@ const config: NextConfig = {
     ),
 };
 
-/** Pages are rendered at build time, so each build gives them a new revision. */
-const revision = process.env.VERCEL_GIT_COMMIT_SHA ?? randomUUID();
-const shell = ['/', ...defaultMatches().map((match) => `/match/${match.id}`), '/manifest.webmanifest'];
+/**
+ * Pages are rendered at build time, so every build gives them a new revision, even of the same commit: a
+ * redeploy with other settings changes the chunks the pages ask for.
+ */
+const revision = randomUUID();
+const icons = readdirSync(new URL('./public/icons', import.meta.url)).map((name) => `/icons/${name}`);
+// Naming any entry replaces Serwist's own listing of `public/`, so the icons are named too.
+const shell = [
+  '/',
+  ...defaultMatches().map((match) => `/match/${match.id}`),
+  '/manifest.webmanifest',
+  ...icons,
+];
 
 export default withSerwistInit({
   swSrc: 'src/app/sw.ts',

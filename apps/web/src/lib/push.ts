@@ -1,5 +1,6 @@
 /** Turning match alerts on and off for this browser (decisions 30 and 67). */
-import { fetchPushKey, subscribePush, unsubscribePush } from './api';
+import { ApiFailure, fetchPushKey, subscribePush, unsubscribePush } from './api';
+import { setSession } from './session';
 
 const storageKey = (matchId: string) => `krikbuzz:alerts:${matchId}`;
 
@@ -71,16 +72,16 @@ export async function turnOn(
 ): Promise<number> {
   if ((await Notification.requestPermission()) !== 'granted') throw new Blocked();
   const { endpoint, keys } = (await subscription(registration, publicKey)).toJSON();
-  const until = await subscribePush(
-    {
-      matchId,
-      subscription: {
-        endpoint: endpoint ?? '',
-        keys: { p256dh: keys?.p256dh ?? '', auth: keys?.auth ?? '' },
-      },
-    },
-    token,
-  );
+  const body = {
+    matchId,
+    subscription: { endpoint: endpoint ?? '', keys: { p256dh: keys?.p256dh ?? '', auth: keys?.auth ?? '' } },
+  };
+  const until = await subscribePush(body, token).catch((failure: unknown) => {
+    // Alerts need no sign-in, so an expired one must not get in their way.
+    if (token === undefined || !(failure instanceof ApiFailure) || failure.status !== 401) throw failure;
+    setSession(null);
+    return subscribePush(body);
+  });
   remember(matchId, until);
   return until;
 }

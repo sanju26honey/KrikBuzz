@@ -3,6 +3,7 @@
  * it, watched or not; each endpoint buzzes at most once every 3 minutes, and what happened in between is
  * folded into the next notification. Subscriptions lapse after an hour.
  */
+import { createECDH } from 'node:crypto';
 import type { PushPayload, PushSubscribeRequest } from '@krikbuzz/contracts';
 import { ApiError } from '../errors.js';
 import type { MatchService } from '../match-service.js';
@@ -16,6 +17,8 @@ const LAPSED_KEPT_MS = 10 * 60 * 1000;
 /** After a stall only the newest deliveries are looked at. */
 const MAX_CATCH_UP = 100;
 const MAX_SUBSCRIPTIONS = 2000;
+/** Many fans can share one mobile address; matches the WebSocket cap per IP (decision 61). */
+export const MAX_PER_ADDRESS = 50;
 
 /**
  * The browsers' push services. Anything else is refused: the endpoint is a URL this server will post to,
@@ -34,6 +37,18 @@ export function isPushEndpoint(endpoint: string): boolean {
   return PUSH_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`));
 }
 
+/** Whether a message can be encrypted for this key: a P-256 point, not just the right length. */
+function isPublicKey(p256dh: string): boolean {
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  try {
+    ecdh.computeSecret(Buffer.from(p256dh, 'base64url'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export type Send = (
   subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
   payload: PushPayload,
@@ -44,6 +59,8 @@ interface Sub extends Omit<PushSubscriptionRecord, 'expiresAt' | 'lastSentAt' | 
   lastSentAt: number | undefined;
   /** Events up to this moment have been told, or happened before the fan asked. */
   seenAt: number;
+  /** Who asked, for the per-address cap; not stored, so unknown after a restart. */
+  address?: string | undefined;
 }
 
 export interface PushServiceOptions {
@@ -88,14 +105,19 @@ export class PushService {
   async subscribe(
     { matchId, subscription }: PushSubscribeRequest,
     userId: string | null,
+    address: string,
   ): Promise<{ expiresAt: number }> {
     const engine = this.options.matches.engine(matchId);
     const { endpoint, keys } = subscription;
     if (!isPushEndpoint(endpoint)) throw new ApiError('bad_request', 'not a browser push service');
+    if (!isPublicKey(keys.p256dh)) throw new ApiError('bad_request', 'not a push subscription key');
     const key = keyOf(endpoint, matchId);
     const held = this.subs.get(key);
     if (!held && this.subs.size >= MAX_SUBSCRIPTIONS) {
       throw new ApiError('rate_limited', 'too many fans have alerts on, try again later');
+    }
+    if (!held && [...this.subs.values()].filter((s) => s.address === address).length >= MAX_PER_ADDRESS) {
+      throw new ApiError('rate_limited', 'too many alerts from this network, try again later');
     }
     const now = this.now();
     const expiresAt = now + SUBSCRIPTION_MS;
@@ -113,6 +135,7 @@ export class PushService {
       matchId,
       userId,
       keys,
+      address,
       expiresAt,
       lastSentAt: held?.lastSentAt ?? this.lastSent(endpoint),
       // Renewing keeps what is still to be told.
