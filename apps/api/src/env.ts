@@ -21,8 +21,11 @@ const Env = z
     JWT_SECRET: z.string().min(32),
     ADMIN_EMAIL: z.string().trim().toLowerCase().pipe(z.email()).optional(),
     ADMIN_PASSWORD: z.string().min(12).max(72).optional(),
-    /** The web app's origin, allowed by CORS. */
-    WEB_ORIGIN: z.url().optional(),
+    /** The web app's origin, allowed by CORS; a pasted trailing slash or path is dropped. */
+    WEB_ORIGIN: z
+      .url()
+      .transform((url) => new URL(url).origin)
+      .optional(),
     /** Set in production: only requests carrying it (from the Worker) are served. */
     EDGE_KEY: z.string().min(16).optional(),
     /** LLM keys are optional; see `llm/providers.ts` for what happens without them. */
@@ -79,7 +82,9 @@ const Env = z
 export type Env = z.infer<typeof Env>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = Env.safeParse(source);
+  // A variable left blank in a host's dashboard counts as unset.
+  const set = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ''));
+  const result = Env.safeParse(set);
   if (!result.success) throw new Error(`Invalid environment:\n${z.prettifyError(result.error)}`);
   return result.data;
 }

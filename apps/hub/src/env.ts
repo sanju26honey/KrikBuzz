@@ -18,5 +18,6 @@ const Env = z.object({
 });
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env) {
-  return Env.parse(source);
+  // A variable left blank in a host's dashboard counts as unset.
+  return Env.parse(Object.fromEntries(Object.entries(source).filter(([, value]) => value !== '')));
 }

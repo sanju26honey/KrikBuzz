@@ -1,0 +1,35 @@
+name: Deploy router
+
+# Off until the repository variable DEPLOY_ROUTER is `true` (infra/DEPLOY.md), so it cannot fail before the
+# Cloudflare account exists. Render deploys only when checks pass, and a skipped job does not block it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [apps/router/**, .github/workflows/deploy-router.yml]
+
+concurrency:
+  group: deploy-router
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_ROUTER == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    defaults:
+      run:
+        working-directory: apps/router
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - run: npx --yes wrangler@4 deploy
+      - name: Give the Worker the services' edge key
+        env:
+          EDGE_KEY: ${{ secrets.EDGE_KEY }}
+        run: |
+          test -n "$EDGE_KEY" || { echo "set the EDGE_KEY repository secret"; exit 1; }
+          printf '%s' "$EDGE_KEY" | npx --yes wrangler@4 secret put EDGE_KEY

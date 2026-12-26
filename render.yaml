@@ -1,0 +1,94 @@
+# Render Blueprint (decisions 4, 8, 74): the API and two hubs, free, in Singapore. See infra/DEPLOY.md.
+# `sync: false` values are asked for once, when the Blueprint is first created; later ones go in the dashboard.
+envVarGroups:
+  - name: krikbuzz-edge
+    envVars:
+      # Copy this to the Worker: GitHub secret EDGE_KEY.
+      - key: EDGE_KEY
+        generateValue: true
+      # Lifts the 50-sockets-per-address cap for the load test.
+      - key: LOADTEST_KEY
+        generateValue: true
+
+services:
+  - type: web
+    name: krikbuzz-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: >-
+      npx --yes pnpm@12.16.1 install --frozen-lockfile --prod=false --ignore-scripts
+      --filter krikbuzz --filter "@krikbuzz/api..."
+      && npx --yes pnpm@12.16.1 --filter "@krikbuzz/api..." run build
+    startCommand: node apps/api/dist/main.js
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - fromGroup: krikbuzz-edge
+      - key: JWT_SECRET
+        generateValue: true
+      # Supabase *session* pooler (port 5432): migrations hold a session lock.
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: UPSTASH_EMAIL
+        sync: false
+      - key: UPSTASH_API_KEY
+        sync: false
+      - key: UPSTASH_DATABASE_ID
+        sync: false
+      - key: HUB_URLS
+        value: a=https://krikbuzz-hub-a.onrender.com,b=https://krikbuzz-hub-b.onrender.com
+
+  - type: web
+    name: krikbuzz-hub-a
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./apps/hub/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - fromGroup: krikbuzz-edge
+      - key: HUB_ID
+        value: a
+      - key: REDIS_URL
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+
+  - type: web
+    name: krikbuzz-hub-b
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./apps/hub/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - fromGroup: krikbuzz-edge
+      - key: HUB_ID
+        value: b
+      - key: REDIS_URL
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
