@@ -147,6 +147,16 @@ export const ChatMessage = z.object({
   name: z.string(),
   text: z.string(),
   ts: z.number().int(),
+  /** The delivery in play when it was written; absent before a match's first ball. */
+  at: z
+    .object({
+      editionId: EditionId,
+      innings: Innings,
+      over: OverNumber,
+      /** Legal balls of `over` bowled by then. */
+      ball: z.number().int().min(0).max(6),
+    })
+    .optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessage>;
 

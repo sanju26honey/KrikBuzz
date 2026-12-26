@@ -40,15 +40,6 @@ interface Room {
   lastSent: Map<string, number>;
 }
 
-const toMessage = ({ id, matchId, userId, name, text, createdAt }: ChatRecord): ChatMessage => ({
-  id,
-  matchId,
-  userId,
-  name,
-  text,
-  ts: createdAt.getTime(),
-});
-
 export class ChatService {
   private readonly rooms = new Map<string, Room>();
   /** One review per message however many reports arrive (decision 22). */
@@ -80,7 +71,7 @@ export class ChatService {
     room.recent.push(now);
 
     const { id, createdAt } = await this.options.store.saveChat({ matchId, userId: user.sub, text });
-    const message = { id, matchId, userId: user.sub, name: user.name, text, ts: createdAt.getTime() };
+    const message = this.toMessage({ id, matchId, userId: user.sub, name: user.name, text, createdAt });
     await this.send(matchId, { type: 'chat', message });
     await this.refresh(matchId, room);
     return message;
@@ -93,7 +84,10 @@ export class ChatService {
     // One extra row tells whether there is an older page.
     const rows = await this.options.store.chatPage(matchId, LIMITS.chatPage + 1, before);
     return {
-      messages: rows.slice(0, LIMITS.chatPage).reverse().map(toMessage),
+      messages: rows
+        .slice(0, LIMITS.chatPage)
+        .reverse()
+        .map((row) => this.toMessage(row)),
       more: rows.length > LIMITS.chatPage,
       slowSeconds: room.slowSeconds,
     };
@@ -114,6 +108,18 @@ export class ChatService {
   /** Ends slow mode once a spike has passed. */
   async tick(): Promise<void> {
     await Promise.all([...this.rooms].map(([matchId, room]) => this.refresh(matchId, room)));
+  }
+
+  /** Where play stood is replayed from the engine, so it needs no column and covers older messages too. */
+  private toMessage(chat: Pick<ChatRecord, 'id' | 'matchId' | 'userId' | 'name' | 'text' | 'createdAt'>) {
+    const { id, matchId, userId, name, text, createdAt } = chat;
+    const engine = this.options.matches.engine(matchId);
+    // Never past the ball now due: the database's clock may run ahead of this one.
+    const seq = engine.seqAt(Math.min(createdAt.getTime(), this.now()));
+    const [ball] = engine.balls(seq, seq);
+    const at = ball && { editionId: ball.editionId, innings: ball.innings, over: ball.over, ball: ball.ball };
+    const message: ChatMessage = { id, matchId, userId, name, text, ts: createdAt.getTime() };
+    return at ? { ...message, at } : message;
   }
 
   private verdict({ id, text }: ChatRecord): Promise<boolean> {
