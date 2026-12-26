@@ -37,12 +37,26 @@ const Env = z
     GEMINI_RPD: budget(100),
     /** The part of each day's LLM budget wicket commentary may use. */
     LLM_COMMENTARY_SHARE: z.coerce.number().min(0).max(1).default(0.5),
+    /** Groq Whisper for voice Ask; the free-tier budget is unverified. */
+    GROQ_WHISPER_MODEL: z.string().min(1).default('whisper-large-v3-turbo'),
+    GROQ_WHISPER_RPM: budget(10),
+    GROQ_WHISPER_RPD: budget(100),
+    /** Web Push keys (`web-push generate-vapid-keys`); all three or none. Without them there are no alerts. */
+    VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+    VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+    VAPID_SUBJECT: z.url({ protocol: /^(mailto|https)$/ }).optional(),
     MATCH_EPOCH_MS: z.coerce.number().int().nonnegative().optional(),
     MATCH_INTERVAL_MS: z.coerce.number().int().min(50).max(3000).optional(),
   })
   .refine((e) => (e.ADMIN_EMAIL === undefined) === (e.ADMIN_PASSWORD === undefined), {
     error: 'set both ADMIN_EMAIL and ADMIN_PASSWORD, or neither',
-  });
+  })
+  .refine(
+    (e) =>
+      new Set([e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY, e.VAPID_SUBJECT].map((v) => v === undefined)).size ===
+      1,
+    { error: 'set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT together, or none of them' },
+  );
 export type Env = z.infer<typeof Env>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {

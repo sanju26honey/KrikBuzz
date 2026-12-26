@@ -2,6 +2,7 @@ import type { TimelineEntry } from '@krikbuzz/contracts';
 import type {
   ChatRecord,
   NewPrediction,
+  PushSubscriptionRecord,
   OverKey,
   PredictionRecord,
   Store,
@@ -18,6 +19,8 @@ export function createMemoryStore(): Store {
     a.editionId === b.editionId && a.innings === b.innings && a.over === b.over;
   const chats: ChatRecord[] = [];
   const summaries = new Map<string, SummaryRecord>();
+  const pushes = new Map<string, PushSubscriptionRecord>();
+  const pushKey = (endpoint: string, matchId: string) => `${endpoint} ${matchId}`;
   const key = (matchId: string, epochId: number) => `${matchId}:${epochId}`;
   return {
     findUserByEmail: (email) => Promise.resolve(users.get(email)),
@@ -119,6 +122,27 @@ export function createMemoryStore(): Store {
     saveSummary: (summary) => {
       const k = `${summary.editionId}/${summary.innings}`;
       if (!summaries.has(k)) summaries.set(k, summary);
+      return Promise.resolve();
+    },
+    savePushSubscription: (subscription) => {
+      const k = pushKey(subscription.endpoint, subscription.matchId);
+      const held = pushes.get(k);
+      pushes.set(k, {
+        lastSentAt: held?.lastSentAt ?? null,
+        createdAt: held?.createdAt ?? new Date(0),
+        ...subscription,
+      });
+      return Promise.resolve();
+    },
+    deletePushSubscription: (endpoint, matchId) => {
+      for (const [k, row] of pushes) {
+        if (row.endpoint === endpoint && (matchId === undefined || row.matchId === matchId)) pushes.delete(k);
+      }
+      return Promise.resolve();
+    },
+    listPushSubscriptions: () => Promise.resolve([...pushes.values()].map((row) => ({ ...row }))),
+    markPushSent: (endpoint, at) => {
+      for (const row of pushes.values()) if (row.endpoint === endpoint) row.lastSentAt = at;
       return Promise.resolve();
     },
   };

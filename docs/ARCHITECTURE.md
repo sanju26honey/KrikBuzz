@@ -105,6 +105,11 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 81 | Ask stream | SSE events `token {text}`, `reset` (drop the tokens: that provider failed), `done {answer}`; `done` is authoritative. Cached and fast-path answers send only `done` |
 | 82 | Summaries | `GET /api/matches/:id/summaries` (public) returns the finished innings of the current and previous edition, writing missing ones. Model summaries are stored in Postgres; template ones are held 10 min and then retried. No Upstash copy: only the API reads them |
 | 83 | Presence | `presence:{matchId}` is a sorted set of hub ids scored by expiry (5 min, renewed at half), so one hub cannot clear another's viewers and a dead hub lapses |
+| 84 | Push subscribe | `GET /api/push/key`, `POST /api/push/subscribe` / `unsubscribe` are public like watching (a JWT, if sent, links the fan). Endpoints must be a browser push service (FCM, Mozilla, Apple, Windows) so the API cannot be aimed elsewhere; 30 changes/min per IP, 50 subscriptions per IP, 2,000 in all; the key must be a real P-256 point. No VAPID keys → 404 and no switch in the UI |
+| 85 | Push folding | The 3-minute gap is per device across matches; with several matches waiting, the one told longest ago goes first. After the hour, one "Tap to keep alerts on" notification (tapping it renews), then the row is deleted. Events live in API memory, so a restart drops what was waiting to be folded |
+| 86 | Voice upload | `POST /api/matches/:id/ask/voice` takes the raw recording (`audio/*`, ≤1 MB, client stops at 15 s) → `{question, answer}`; 5/min and 20/day per fan, Whisper `whisper-large-v3-turbo` under its own governor budget (`GROQ_WHISPER_RPM`/`RPD`). The browser switches to recording if its recognition has no service |
+| 87 | Offline shell | Serwist precaches the built assets and the pages of the three matches; match data comes only from IndexedDB (the service worker caches no API answers). Off in `next dev`: test with `pnpm build` + `next start` |
+| 88 | Alerts over the open match | The service worker skips them (decision 30), except on Apple's push service: Safari revokes the subscription of a worker that receives pushes without showing them |
 | — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup; Render deploys from `render.yaml` on push to `main`, Vercel via Git integration, Worker via a `wrangler` GitHub Action; Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
 | 35 | Ball persistence | Save **every** ball: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free) |
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
@@ -232,7 +237,7 @@ leaderboard and match list.
 - Innings summary (G2): JSON `{summary, highlights[3]}` → Supabase + Upstash → `innings_summary` event; template
   summary from stats as last fallback.
 - Report review: first report → classifier → verdict cached → `chat_retract` if flagged.
-- Voice: Web Speech API; fallback uploads ≤15 s audio to `/api/matches/:id/ask/voice` → Groq Whisper → Ask.
+- Voice: Web Speech API; fallback uploads ≤15 s audio to `/api/matches/:id/ask/voice` → Groq Whisper → Ask (decision 86).
 - Groq limits: possibly as low as 10 RPM / 100 RPD per model (section 14a); verify on the real key.
 
 ## 11. Data model

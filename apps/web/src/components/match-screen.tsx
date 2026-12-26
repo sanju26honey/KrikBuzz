@@ -21,6 +21,7 @@ import { evictStale } from '@/lib/db';
 import { ballEvent, oversText } from '@/lib/innings';
 import { createLiveMatch, type LiveState } from '@/lib/live-match';
 import { viewOf, type MatchView } from '@/lib/view';
+import { Alerts } from './alerts';
 import { Ask } from './ask';
 import { Chat } from './chat';
 import { Feed } from './feed';
@@ -116,6 +117,14 @@ export function MatchScreen({ matchId }: { matchId: string }) {
   const touch = useRef<{ x: number; y: number }>(undefined);
   const ready = view !== null;
   const title = state.teams ? `${state.teams.a.short} v ${state.teams.b.short}` : 'Match';
+  const offline = state.connection === 'offline';
+
+  // A notification opens the section it is about. Read after mounting: the page is built without a query.
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search).get('tab');
+    const found = TABS.find((t) => t.value === asked);
+    if (found) setTab(found.value);
+  }, []);
 
   useEffect(() => {
     document.title = `${title} | KrikBuzz Live`;
@@ -204,6 +213,9 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                 </div>
                 <div ref={boardEnd} className="scroll-mt-14" />
                 <StatusNote view={view} />
+                <div className="empty:hidden lg:mx-auto lg:max-w-2xl">
+                  <Alerts matchId={matchId} offline={offline} />
+                </div>
                 {state.historyFailed && (
                   <div className="bg-secondary flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
                     <p>Earlier balls didn&apos;t load, so some figures are missing.</p>
@@ -239,10 +251,14 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                     <Chat state={state} actions={chat} />
                   </TabsContent>
                   <TabsContent forceMount value="ask" className={panel}>
-                    <Ask matchId={matchId} view={view} />
+                    <Ask matchId={matchId} view={view} offline={offline} />
                   </TabsContent>
                 </div>
               </>
+            ) : offline ? (
+              <p className="py-16 text-center font-semibold">
+                This match isn&apos;t saved on this device yet. It will load when you are back online.
+              </p>
             ) : (
               <div className="space-y-3" role="status" aria-label="Loading the match">
                 <Skeleton className="h-64 rounded-2xl" />

@@ -12,6 +12,7 @@ export default tseslint.config(
       '**/coverage/**',
       '**/.next/**',
       '**/next-env.d.ts',
+      'apps/web/public/**',
       'apps/web/src/components/ui/**',
     ],
   },
@@ -27,7 +28,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/test/**/*.ts'],
+    files: ['**/test/**/*.ts', 'e2e/**/*.ts'],
     rules: {
       // A missing element in a test should simply fail the test.
       '@typescript-eslint/no-non-null-assertion': 'off',

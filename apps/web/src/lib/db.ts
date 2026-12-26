@@ -3,7 +3,13 @@
  * and nothing for matches unopened for 7 days. Every call is best effort: a full or blocked store must
  * never break the live page.
  */
-import type { Ball, ChatMessage, LeaderboardResponse, MatchSummary } from '@krikbuzz/contracts';
+import type {
+  Ball,
+  ChatMessage,
+  InningsSummary,
+  LeaderboardResponse,
+  MatchSummary,
+} from '@krikbuzz/contracts';
 import Dexie, { type Table } from 'dexie';
 
 export const MAX_BALLS = 3000;
@@ -22,7 +28,13 @@ class KrikBuzzDb extends Dexie {
   balls!: Table<Ball, [string, number]>;
   matches!: Table<MatchRecord, string>;
   lists!: Table<
-    { key: string; matches?: MatchSummary[]; board?: LeaderboardResponse; chat?: ChatMessage[] },
+    {
+      key: string;
+      matches?: MatchSummary[];
+      board?: LeaderboardResponse;
+      chat?: ChatMessage[];
+      summaries?: InningsSummary[];
+    },
     string
   >;
 
@@ -82,6 +94,7 @@ export function wipeMatch(matchId: string): Promise<void> {
   return attempt(async (d) => {
     await ballsOf(d, matchId).delete();
     await d.matches.delete(matchId);
+    await d.lists.delete(`summaries:${matchId}`);
   }, undefined);
 }
 
@@ -121,4 +134,22 @@ export function saveChat(matchId: string, chat: ChatMessage[]): Promise<void> {
 
 export function loadChat(matchId: string): Promise<ChatMessage[]> {
   return attempt(async (d) => (await d.lists.get(`chat:${matchId}`))?.chat ?? [], []);
+}
+
+/** Two innings each of the current and previous edition, the only ones ever shown. */
+const MAX_SUMMARIES = 4;
+
+export function saveSummaries(matchId: string, summaries: InningsSummary[]): Promise<void> {
+  return attempt(async (d) => {
+    const newest = summaries
+      .toSorted(
+        (a, b) => b.editionId.localeCompare(a.editionId, 'en', { numeric: true }) || b.innings - a.innings,
+      )
+      .slice(0, MAX_SUMMARIES);
+    await d.lists.put({ key: `summaries:${matchId}`, summaries: newest });
+  }, undefined);
+}
+
+export function loadSummaries(matchId: string): Promise<InningsSummary[]> {
+  return attempt(async (d) => (await d.lists.get(`summaries:${matchId}`))?.summaries ?? [], []);
 }

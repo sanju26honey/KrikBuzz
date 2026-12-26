@@ -14,6 +14,7 @@ import { llmReviewer } from '../src/llm/reviewer.js';
 import { SummaryService } from '../src/llm/summary-service.js';
 import { MatchService } from '../src/match-service.js';
 import { PredictionService } from '../src/prediction-service.js';
+import { VoiceService } from '../src/voice-service.js';
 import { createMemoryStore } from './memory-store.js';
 
 const INTERVAL = 2500;
@@ -49,6 +50,7 @@ async function setup(reply?: FakeReply) {
     chat: new ChatService({ matches, store, now: clock }),
     ask,
     summaries,
+    voice: new VoiceService({ matches, ask, now: clock }),
     now: clock,
   });
   const { token } = await auth.signup({ email: 'a@krikbuzz.test', password: 'password123', name: 'A' });

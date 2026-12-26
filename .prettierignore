@@ -6,3 +6,6 @@ we-are-working-on-zippy-muffin.md
 .next
 next-env.d.ts
 apps/web/src/components/ui
+apps/web/public/sw.js
+apps/web/public/swe-worker-*
+test-results
