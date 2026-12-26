@@ -9,12 +9,13 @@ import {
   PREDICTION_BUCKETS,
   type PredictionBucket,
 } from '@krikbuzz/contracts';
+import { CheckCircleIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ApiFailure, fetchLeaderboard, fetchMyPredictions, sendPrediction } from '@/lib/api';
 import { loadLeaderboard, saveLeaderboard } from '@/lib/db';
 import type { LiveState } from '@/lib/live-match';
-import { lockSeconds, type OverChoice, openOvers, overKey } from '@/lib/predict';
+import { currentOver, lockSeconds, type OverChoice, openOvers, overKey } from '@/lib/predict';
 import { setSession, useSession } from '@/lib/session';
 import { useWhileVisible } from '@/lib/use-while-visible';
 import { SignIn } from './sign-in';
@@ -38,12 +39,17 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
   const session = useSession();
   const last = state.balls.at(-1);
   const open = openOvers(last);
+  const current = currentOver(state.balls);
   const [chosen, setChosen] = useState('');
   const [mine, setMine] = useState<MyPredictionsResponse>();
   const picks = mine?.predictions ?? [];
   /** Only the newest request may set the list; an older one can answer last. */
   const asked = useRef(0);
-  const [busy, setBusy] = useState(false);
+  /** The pick on its way to the server, shown as chosen straight away. */
+  const [sending, setSending] = useState<{ key: string; bucket: PredictionBucket }>();
+  /** Picks are sent one after another, so the last tap is the one that stays. */
+  const queue = useRef(Promise.resolve());
+  const taps = useRef(0);
   const [error, setError] = useState('');
   const token = session?.token;
   const offline = state.connection === 'offline';
@@ -75,40 +81,66 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
   const picked = picks.find(
     (p) => p.editionId === mine?.editionId && p.innings === target?.innings && p.over === target.over,
   );
-  const pick = async (bucket: PredictionBucket) => {
+  const chosenBucket = target && sending?.key === value(target) ? sending.bucket : picked?.bucket;
+  const saving = target !== undefined && sending?.key === value(target);
+  const pick = (bucket: PredictionBucket) => {
     if (!target) return;
-    setBusy(true);
+    const turn = ++taps.current;
+    setSending({ key: value(target), bucket });
     setError('');
-    try {
-      await sendPrediction(matchId, session.token, { ...target, bucket });
-      await load();
-    } catch (failure) {
-      fail(failure);
-    } finally {
-      setBusy(false);
-    }
+    queue.current = queue.current.then(async () => {
+      try {
+        const { prediction } = await sendPrediction(matchId, session.token, { ...target, bucket });
+        // Any list still on its way was asked before this pick existed.
+        asked.current++;
+        setMine((held) => ({
+          editionId: prediction.editionId,
+          predictions: [
+            ...(held?.predictions ?? []).filter((p) => overKey(p) !== overKey(prediction)),
+            prediction,
+          ],
+        }));
+        void load();
+      } catch (failure) {
+        fail(failure);
+      } finally {
+        if (turn === taps.current) setSending(undefined);
+      }
+    });
   };
 
   return (
     <>
       <section className="bg-card space-y-3 rounded-xl border p-3">
-        <h2 className="text-lg font-bold">Runs in the over</h2>
+        <h2 className="text-lg font-bold">Predict the runs in an over</h2>
+        <p className="text-muted-foreground text-sm">
+          Tap a range before the over starts. A right pick earns 10 points.
+        </p>
+        {current && (
+          <p className="bg-secondary rounded-lg px-3 py-2 font-semibold">
+            Over {current.over} now: {current.runs} {current.runs === 1 ? 'run' : 'runs'} from {current.balls}{' '}
+            {current.balls === 1 ? 'ball' : 'balls'}
+          </p>
+        )}
         {target ? (
           <>
-            <select
-              aria-label="Over to predict"
-              className="bg-background border-input h-11 w-full rounded-lg border px-3 text-base"
-              value={value(target)}
-              onChange={(e) => {
-                setChosen(e.target.value);
-              }}
-            >
-              {open.map((o) => (
-                <option key={value(o)} value={value(o)}>
-                  {label(o)}
-                </option>
-              ))}
-            </select>
+            <label className="block space-y-1 text-sm font-medium">
+              <span>Over to predict</span>
+              <select
+                className="bg-background border-input h-11 w-full rounded-lg border px-3 text-base"
+                value={value(target)}
+                onChange={(e) => {
+                  setChosen(e.target.value);
+                  setError('');
+                }}
+              >
+                {open.map((o) => (
+                  <option key={value(o)} value={value(o)}>
+                    {label(o)}
+                  </option>
+                ))}
+              </select>
+            </label>
             {target === open[0] && (
               <p className="text-muted-foreground text-sm">
                 Locks in about {lockSeconds(last, INTERVAL_MS)} s.
@@ -118,26 +150,44 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
               {PREDICTION_BUCKETS.map((bucket) => (
                 <Button
                   key={bucket}
-                  variant={picked?.bucket === bucket ? 'default' : 'outline'}
-                  aria-pressed={picked?.bucket === bucket}
+                  variant={chosenBucket === bucket ? 'default' : 'outline'}
+                  aria-pressed={chosenBucket === bucket}
                   aria-label={`${bucket} runs`}
-                  className="score-type h-14 text-xl"
-                  disabled={busy || offline}
+                  className="h-16 flex-col gap-0 border-2"
+                  disabled={offline}
                   onClick={() => {
-                    void pick(bucket);
+                    pick(bucket);
                   }}
                 >
-                  {bucket}
+                  <span className="score-type text-2xl leading-none">{bucket}</span>
+                  <span className="text-xs">runs</span>
                 </Button>
               ))}
             </div>
+            <p role="status" className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+              {offline ? (
+                'Picking needs a connection.'
+              ) : saving ? (
+                <>
+                  <CircleNotchIcon className="size-5 shrink-0 animate-spin" aria-hidden />
+                  Saving {chosenBucket} runs for over {target.over}.
+                </>
+              ) : chosenBucket ? (
+                <>
+                  <CheckCircleIcon className="text-primary size-5 shrink-0" weight="fill" aria-hidden />
+                  Saved: {chosenBucket} runs in over {target.over}. Tap another to change it.
+                </>
+              ) : (
+                `No pick yet for over ${target.over}.`
+              )}
+            </p>
           </>
         ) : (
           <p className="text-muted-foreground">The next match starts in a moment.</p>
         )}
         {error && (
           <p role="alert" className="text-destructive text-sm font-medium">
-            {error}
+            Not saved. {error}
           </p>
         )}
       </section>

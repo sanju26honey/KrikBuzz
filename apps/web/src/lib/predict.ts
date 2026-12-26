@@ -6,6 +6,18 @@ export type OverChoice = Pick<PredictionRequest, 'innings' | 'over'>;
 export const overKey = (o: OverChoice & { editionId: string }): string =>
   `${o.editionId}/${o.innings}/${o.over}`;
 
+/** Runs and legal balls of the over being bowled, from the balls held. */
+export function currentOver(
+  balls: readonly Ball[],
+): { over: number; runs: number; balls: number } | undefined {
+  const last = balls.at(-1);
+  if (!last || last.inningsEnd) return undefined;
+  const own = balls.filter(
+    (b) => b.editionId === last.editionId && b.innings === last.innings && b.over === last.over,
+  );
+  return { over: last.over, runs: own.reduce((sum, b) => sum + b.runs + b.extras, 0), balls: last.ball };
+}
+
 /** Every over of the edition not yet started, the next one first. */
 export function openOvers(last: Ball | undefined): OverChoice[] {
   const out: OverChoice[] = [];

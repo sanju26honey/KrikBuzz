@@ -126,8 +126,12 @@ describe.skipIf(!server)('two hub processes', () => {
 
       const read = (port: number) => balls(port, `matchId=demo&since=${fromSeq - 20}`, 60);
       const [a, b] = await Promise.all(ports.map(read));
-      expect(withoutStamp(a!)).toEqual(withoutStamp(b!));
-      expect(a!.find((ball) => ball.seq === fromSeq)?.runs).toBe(6);
+      // That `since` is still ahead of play, so the two windows can open a ball apart: compare what both hold.
+      const from = Math.max(a![0]!.seq, b![0]!.seq);
+      const to = Math.min(a!.at(-1)!.seq, b!.at(-1)!.seq);
+      const shared = (got: Ball[]) => withoutStamp(got.filter((ball) => ball.seq >= from && ball.seq <= to));
+      expect(shared(a!)).toEqual(shared(b!));
+      expect(shared(a!).find((ball) => ball.seq === fromSeq)?.runs).toBe(6);
     },
     30_000,
   );

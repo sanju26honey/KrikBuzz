@@ -20,6 +20,7 @@ import { fetchSummaries } from '@/lib/api';
 import { evictStale } from '@/lib/db';
 import { ballEvent, oversText } from '@/lib/innings';
 import { createLiveMatch, type LiveState } from '@/lib/live-match';
+import { cn } from '@/lib/utils';
 import { viewOf, type MatchView } from '@/lib/view';
 import { Alerts } from './alerts';
 import { Ask } from './ask';
@@ -118,6 +119,8 @@ export function MatchScreen({ matchId }: { matchId: string }) {
   const ready = view !== null;
   const title = state.teams ? `${state.teams.a.short} v ${state.teams.b.short}` : 'Match';
   const offline = state.connection === 'offline';
+  // On a phone, chat is a screen of its own height: a scrolling list inside a scrolling page traps the finger.
+  const chatting = tab === 'chat' && ready;
 
   // A notification opens the section it is about. Read after mounting: the page is built without a query.
   useEffect(() => {
@@ -182,9 +185,12 @@ export function MatchScreen({ matchId }: { matchId: string }) {
       onValueChange={(v) => {
         show(v as Tab);
       }}
-      className="block"
+      className={cn(
+        'block',
+        chatting && 'max-lg:flex max-lg:h-dvh max-lg:min-h-[28rem] max-lg:gap-0 max-lg:overflow-hidden',
+      )}
     >
-      <header className="mx-auto flex max-w-6xl items-center gap-2 px-2 pt-[env(safe-area-inset-top)]">
+      <header className="mx-auto flex w-full max-w-6xl items-center gap-2 px-2 pt-[env(safe-area-inset-top)]">
         <Button asChild variant="ghost" size="icon" className="size-11">
           <Link href="/" aria-label="All matches">
             <ArrowLeftIcon className="size-6" />
@@ -194,7 +200,13 @@ export function MatchScreen({ matchId }: { matchId: string }) {
         <Settings />
       </header>
 
-      <main className="mx-auto max-w-2xl space-y-3 px-3 pb-28 lg:max-w-6xl lg:pb-10">
+      <main
+        className={cn(
+          'mx-auto w-full max-w-2xl space-y-3 px-3 pb-28 lg:max-w-6xl lg:pb-10',
+          chatting &&
+            'max-lg:flex max-lg:min-h-0 max-lg:flex-1 max-lg:flex-col max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]',
+        )}
+      >
         {state.connection === 'rejected' ? (
           <div className="py-16 text-center">
             <p className="mb-4 font-semibold">There is no match at this address.</p>
@@ -207,13 +219,14 @@ export function MatchScreen({ matchId }: { matchId: string }) {
             <ConnectionNote state={state} />
             {view ? (
               <>
-                <CompactScore view={view} visible={compact} />
-                <div className="lg:mx-auto lg:max-w-2xl">
+                <CompactScore view={view} visible={compact && !chatting} />
+                {chatting && <CompactScore view={view} visible inline />}
+                <div className={cn('lg:mx-auto lg:max-w-2xl', chatting && 'max-lg:hidden')}>
                   <Scoreboard view={view} />
                 </div>
                 <div ref={boardEnd} className="scroll-mt-14" />
                 <StatusNote view={view} />
-                <div className="empty:hidden lg:mx-auto lg:max-w-2xl">
+                <div className={cn('empty:hidden lg:mx-auto lg:max-w-2xl', chatting && 'max-lg:hidden')}>
                   <Alerts matchId={matchId} offline={offline} />
                 </div>
                 {state.historyFailed && (
@@ -226,31 +239,53 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                 )}
                 <Announcer ball={view.feed[0]} />
                 <div
-                  className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6"
+                  className={cn(
+                    'lg:grid lg:grid-cols-2 lg:grid-rows-[auto_auto_auto_1fr] lg:items-start lg:gap-6',
+                    chatting && 'max-lg:flex max-lg:min-h-0 max-lg:flex-1 max-lg:flex-col',
+                  )}
                   onTouchStart={onTouchStart}
                   onTouchEnd={onTouchEnd}
                 >
-                  <TabsContent forceMount value="live" className={panel}>
+                  <TabsContent
+                    forceMount
+                    value="live"
+                    className={cn(panel, 'lg:col-start-1 lg:row-span-4 lg:row-start-1')}
+                  >
                     <div className="space-y-4">
                       {latest && <SummaryCard {...latest} />}
                       <Feed key={view.feed[0]?.editionId} feed={view.feed} />
                     </div>
                   </TabsContent>
-                  <TabsContent forceMount value="scorecard" className={panel}>
+                  <TabsContent
+                    forceMount
+                    value="scorecard"
+                    className={cn(panel, 'lg:col-start-2 lg:row-start-4')}
+                  >
                     <div className="space-y-4">
+                      <Scorecard innings={view.scorecard} />
                       {summaries.map((one) => (
                         <SummaryCard key={`${one.summary.editionId}/${one.summary.innings}`} {...one} />
                       ))}
-                      <Scorecard innings={view.scorecard} />
                     </div>
                   </TabsContent>
-                  <TabsContent forceMount value="predict" className={panel}>
+                  <TabsContent
+                    forceMount
+                    value="predict"
+                    className={cn(panel, 'lg:col-start-2 lg:row-start-1')}
+                  >
                     <Predict state={state} />
                   </TabsContent>
-                  <TabsContent forceMount value="chat" className={panel}>
+                  <TabsContent
+                    forceMount
+                    value="chat"
+                    className={cn(
+                      panel,
+                      'max-lg:flex max-lg:min-h-0 max-lg:flex-col lg:col-start-2 lg:row-start-2',
+                    )}
+                  >
                     <Chat state={state} actions={chat} />
                   </TabsContent>
-                  <TabsContent forceMount value="ask" className={panel}>
+                  <TabsContent forceMount value="ask" className={cn(panel, 'lg:col-start-2 lg:row-start-3')}>
                     <Ask matchId={matchId} view={view} offline={offline} />
                   </TabsContent>
                 </div>

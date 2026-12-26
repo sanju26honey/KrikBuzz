@@ -40,6 +40,45 @@ export function chaseLine(view: MatchView): string {
   return `Need ${need} from ${left} balls`;
 }
 
+/**
+ * The latest balls, split at each over with its number and runs. Reversed, so a row too wide for the phone
+ * starts scrolled to the newest ball.
+ */
+function Timeline({ view }: { view: MatchView }) {
+  // Until the ball history is in, only the marks are known, not which over each belongs to.
+  const groups =
+    view.overs.length > 0 ? view.overs : [{ over: undefined, runs: undefined, balls: view.recent }];
+  if (view.recent.length === 0) return null;
+  return (
+    <div
+      className="-mx-1 mt-3 flex [scrollbar-width:none] flex-row-reverse overflow-x-auto px-1 py-1"
+      role="group"
+      aria-label="Latest balls, oldest first"
+      tabIndex={0}
+    >
+      <ol className="mr-auto flex w-max divide-x-2 divide-current/60">
+        {groups.map(({ over, runs, balls }, i) => (
+          <li key={over ?? 'recent'} className="px-3 first:pl-0 last:pr-0">
+            {over !== undefined && (
+              <p
+                className={`sticky left-0 mb-1.5 w-fit text-sm whitespace-nowrap ${i === groups.length - 1 ? 'font-bold' : ''}`}
+              >
+                Over {over}
+                {runs !== undefined && ` · ${runs} ${runs === 1 ? 'run' : 'runs'}`}
+              </p>
+            )}
+            <div className="flex gap-1.5">
+              {balls.map((label, n) => (
+                <BallMark key={n} label={label} className="ring-2 ring-white" />
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 export function Scoreboard({ view }: { view: MatchView }) {
   const { board, ink } = teamColours(view.batting?.id);
   const flip = useFlip(view.feed[0]);
@@ -97,13 +136,7 @@ export function Scoreboard({ view }: { view: MatchView }) {
           )}
         </dl>
 
-        {view.recent.length > 0 && (
-          <div className="mt-3 flex items-center gap-1.5" role="group" aria-label="Last balls, oldest first">
-            {view.recent.map((label, i) => (
-              <BallMark key={i} label={label} className="size-10 ring-2 ring-white" />
-            ))}
-          </div>
-        )}
+        <Timeline view={view} />
         {view.freeHit && (
           <p className="mt-3 inline-block rounded-full border-2 border-current px-3 py-1 text-sm font-bold">
             Free hit next ball
@@ -127,15 +160,28 @@ export function Scoreboard({ view }: { view: MatchView }) {
   );
 }
 
-/** Slides in once the full board has scrolled away. */
-export function CompactScore({ view, visible }: { view: MatchView; visible: boolean }) {
+/** Slides in once the full board has scrolled away; `inline` stands in for the board where it is hidden. */
+export function CompactScore({
+  view,
+  visible,
+  inline = false,
+}: {
+  view: MatchView;
+  visible: boolean;
+  inline?: boolean;
+}) {
   const { board, ink } = teamColours(view.batting?.id);
   return (
     <div
-      aria-hidden
-      className={`fixed inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)] shadow-md transition-transform duration-200 lg:hidden ${
-        visible ? 'translate-y-0' : '-translate-y-full'
-      }`}
+      // The stand-in is the only score on screen, so screen readers get it; the sliding copy is a repeat.
+      aria-hidden={!inline}
+      className={
+        inline
+          ? 'shrink-0 rounded-xl lg:hidden'
+          : `fixed inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top)] shadow-md transition-transform duration-200 lg:hidden ${
+              visible ? 'translate-y-0' : '-translate-y-full'
+            }`
+      }
       style={{ background: board, color: ink }}
     >
       <div className="mx-auto flex h-12 max-w-2xl items-center justify-between gap-3 px-4">

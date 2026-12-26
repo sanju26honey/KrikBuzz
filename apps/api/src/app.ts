@@ -113,7 +113,8 @@ export async function buildApp(options: AppOptions) {
     done(null, body);
   });
 
-  if (options.webOrigin !== undefined) await app.register(cors, { origin: options.webOrigin });
+  // Without a max age the browser asks permission again before nearly every call, doubling the wait.
+  if (options.webOrigin !== undefined) await app.register(cors, { origin: options.webOrigin, maxAge: 7200 });
 
   if (edgeKey !== undefined) {
     app.addHook('onRequest', (request, _reply, done) => {

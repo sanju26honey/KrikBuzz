@@ -11,6 +11,13 @@ export interface InningsView extends Innings {
   complete: boolean;
 }
 
+export interface OverView {
+  over: number;
+  balls: string[];
+  /** Undefined when the over's first ball is not held. */
+  runs: number | undefined;
+}
+
 export interface MatchView {
   editionId: string;
   batting: TeamRef | undefined;
@@ -21,6 +28,8 @@ export interface MatchView {
   batters: { name: string | null; line: BatterLine | undefined; onStrike: boolean }[];
   bowler: BowlerLine | undefined;
   recent: string[];
+  /** The latest overs of this innings, oldest first; empty while the ball history is behind. */
+  overs: OverView[];
   freeHit: boolean;
   status: 'live' | 'paused' | 'innings_break';
   /** Innings of the current edition, first first. */
@@ -45,6 +54,27 @@ function wholeInnings(balls: readonly Ball[], own: readonly Ball[]): boolean {
   if (opening.editionStart === true) return true;
   const before = balls[balls.indexOf(opening) - 1];
   return before?.inningsEnd === true && before.seq === opening.seq - 1;
+}
+
+/** Enough for the timeline to show the whole over before the current one. */
+const OVERS_SHOWN = 3;
+
+function latestOvers(own: readonly Ball[], whole: boolean): OverView[] {
+  const groups: Ball[][] = [];
+  for (const ball of own) {
+    const group = groups.at(-1);
+    if (group?.[0]?.over === ball.over) group.push(ball);
+    else groups.push([ball]);
+  }
+  return groups.slice(-OVERS_SHOWN).flatMap((group) => {
+    const [first] = group;
+    const last = group.at(-1);
+    if (!first || !last) return [];
+    const before = own[own.indexOf(first) - 1];
+    const held = last.seq - first.seq === group.length - 1 && (before ? before.seq === first.seq - 1 : whole);
+    const runs = held ? last.score.runs - (before?.score.runs ?? 0) : undefined;
+    return [{ over: first.over, balls: group.map(ballLabel), runs }];
+  });
 }
 
 export function viewOf(state: LiveState): MatchView | null {
@@ -104,6 +134,7 @@ export function viewOf(state: LiveState): MatchView | null {
     batters,
     bowler,
     recent: useSnapshot ? snapshot.recent : ofInnings.slice(-6).map(ballLabel),
+    overs: useSnapshot ? [] : latestOvers(ofInnings, complete),
     freeHit: useSnapshot
       ? snapshot.freeHitNext
       : last?.extraType === 'noball' || (last?.freeHit === true && last.extraType === 'wide'),
