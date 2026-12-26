@@ -20,7 +20,7 @@ function Field({ label, ...props }: { label: string } & React.ComponentProps<'in
 }
 
 /** `purpose` finishes the heading "Join to …". */
-export function SignIn({ purpose = 'predict' }: { purpose?: string }) {
+export function SignIn({ purpose = 'predict', offline = false }: { purpose?: string; offline?: boolean }) {
   const [joining, setJoining] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -61,12 +61,13 @@ export function SignIn({ purpose = 'predict' }: { purpose?: string }) {
         type="password"
         autoComplete={joining ? 'new-password' : 'current-password'}
       />
+      {offline && <p className="text-muted-foreground text-sm">Signing in needs a connection.</p>}
       {error && (
         <p role="alert" className="text-destructive text-sm font-medium">
           {error}
         </p>
       )}
-      <Button type="submit" className="h-11 w-full" disabled={busy}>
+      <Button type="submit" className="h-11 w-full" disabled={busy || offline}>
         {joining ? 'Create account' : 'Sign in'}
       </Button>
       <Button

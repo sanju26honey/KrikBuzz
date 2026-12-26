@@ -9,3 +9,8 @@ coverage/
 next-env.d.ts
 *.tsbuildinfo
 .DS_Store
+# Built by the web app (Serwist)
+apps/web/public/sw.js
+apps/web/public/sw.js.map
+apps/web/public/swe-worker-*
+test-results/

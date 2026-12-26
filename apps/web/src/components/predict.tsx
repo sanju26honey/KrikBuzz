@@ -70,7 +70,7 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
     if (refresh !== undefined) void load();
   }, [load, refresh]);
 
-  if (!session) return <SignIn />;
+  if (!session) return <SignIn offline={offline} />;
 
   const picked = picks.find(
     (p) => p.editionId === mine?.editionId && p.innings === target?.innings && p.over === target.over,

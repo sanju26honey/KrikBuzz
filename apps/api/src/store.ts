@@ -58,6 +58,18 @@ export interface SummaryRecord extends InningsSummary {
   provider: string;
 }
 
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  matchId: string;
+  userId: string | null;
+  keys: { p256dh: string; auth: string };
+  expiresAt: Date;
+  lastSentAt: Date | null;
+  createdAt: Date;
+}
+
+export type NewPushSubscription = Omit<PushSubscriptionRecord, 'lastSentAt' | 'createdAt'>;
+
 /** Everything the API keeps in the database. */
 export interface Store {
   findUserByEmail(email: string): Promise<UserRecord | undefined>;
@@ -95,4 +107,11 @@ export interface Store {
   findSummary(editionId: string, innings: 1 | 2): Promise<InningsSummary | undefined>;
   /** The first summary of an innings stays. */
   saveSummary(summary: SummaryRecord): Promise<void>;
+  /** Adds the subscription of one endpoint to one match, or renews it (keys, fan and expiry). */
+  savePushSubscription(subscription: NewPushSubscription): Promise<void>;
+  /** For one match, or for all of them when the endpoint is dead. */
+  deletePushSubscription(endpoint: string, matchId?: string): Promise<void>;
+  listPushSubscriptions(): Promise<PushSubscriptionRecord[]>;
+  /** Records a notification to an endpoint, on every match it follows. */
+  markPushSent(endpoint: string, at: Date): Promise<void>;
 }

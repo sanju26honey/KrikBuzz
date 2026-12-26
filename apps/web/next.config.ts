@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import withSerwistInit from '@serwist/next';
+import { defaultMatches } from '@krikbuzz/engine';
 import type { NextConfig } from 'next';
 
 const apiProxy = process.env.API_PROXY ?? 'http://localhost:8080';
@@ -12,4 +15,16 @@ const config: NextConfig = {
     ),
 };
 
-export default config;
+/** Pages are rendered at build time, so each build gives them a new revision. */
+const revision = process.env.VERCEL_GIT_COMMIT_SHA ?? randomUUID();
+const shell = ['/', ...defaultMatches().map((match) => `/match/${match.id}`), '/manifest.webmanifest'];
+
+export default withSerwistInit({
+  swSrc: 'src/app/sw.ts',
+  swDest: 'public/sw.js',
+  // A cached shell would hide edits during development.
+  disable: process.env.NODE_ENV === 'development',
+  // The sockets reconnect by themselves; a reload would lose the reader's place.
+  reloadOnOnline: false,
+  additionalPrecacheEntries: shell.map((url) => ({ url, revision })),
+})(config);

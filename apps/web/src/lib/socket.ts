@@ -102,7 +102,8 @@ export function openSocket(options: SocketOptions): () => void {
   globalThis.addEventListener('offline', lost);
   globalThis.document.addEventListener('visibilitychange', wake);
 
-  options.onStatus('connecting');
+  // With no network at all there is nothing to wait for before saying so.
+  options.onStatus(globalThis.navigator.onLine ? 'connecting' : 'offline');
   connect();
 
   return () => {

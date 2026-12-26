@@ -13,6 +13,8 @@ import {
   LoginRequest,
   MatchId,
   PredictionRequest,
+  PushSubscribeRequest,
+  PushUnsubscribeRequest,
   SignupRequest,
   SimulateRequest,
 } from '@krikbuzz/contracts';
@@ -25,12 +27,18 @@ import type { AskService } from './llm/ask-service.js';
 import type { SummaryService } from './llm/summary-service.js';
 import type { MatchService } from './match-service.js';
 import type { PredictionService } from './prediction-service.js';
+import type { PushService } from './push/service.js';
 import { RateLimiter } from './rate-limit.js';
+import type { VoiceService } from './voice-service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const SIGNUPS_PER_HOUR = 5;
 const PICKS_PER_MINUTE = 30;
 const REPORTS_PER_MINUTE = 5;
+const PUSH_CHANGES_PER_MINUTE = 30;
+/** 15 s of speech is well under this in every format a browser records (section 10). */
+export const MAX_RECORDING_BYTES = 1024 * 1024;
+const RECORDING_TYPES = /^audio\/(webm|mp4|ogg|wav|mpeg)\b/;
 
 export interface AppOptions {
   auth: Auth;
@@ -39,6 +47,9 @@ export interface AppOptions {
   chat: ChatService;
   ask: AskService;
   summaries: SummaryService;
+  voice: VoiceService;
+  /** Unset without VAPID keys: the push routes then answer 404. */
+  push?: PushService | undefined;
   webOrigin?: string | undefined;
   edgeKey?: string | undefined;
   logger?: boolean;
@@ -84,13 +95,19 @@ function eventStream(reply: FastifyReply) {
 }
 
 export async function buildApp(options: AppOptions) {
-  const { auth, matches, predictions, chat, ask, summaries, edgeKey } = options;
+  const { auth, matches, predictions, chat, ask, summaries, voice, push, edgeKey } = options;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
   const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
 
   const picks = new RateLimiter(PICKS_PER_MINUTE, 60_000, options.now);
 
   const reports = new RateLimiter(REPORTS_PER_MINUTE, 60_000, options.now);
+
+  const pushChanges = new RateLimiter(PUSH_CHANGES_PER_MINUTE, 60_000, options.now);
+
+  app.addContentTypeParser(RECORDING_TYPES, { parseAs: 'buffer' }, (_request, body, done) => {
+    done(null, body);
+  });
 
   if (options.webOrigin !== undefined) await app.register(cors, { origin: options.webOrigin });
 
@@ -205,6 +222,40 @@ export async function buildApp(options: AppOptions) {
     reply.raw.end();
     return reply;
   });
+  app.post('/api/matches/:id/ask/voice', { bodyLimit: MAX_RECORDING_BYTES }, async (request) => {
+    const user = await auth.verify(request.headers.authorization);
+    const { id } = parse(Params, request.params);
+    const type = request.headers['content-type'] ?? '';
+    const { body } = request;
+    if (!RECORDING_TYPES.test(type) || !Buffer.isBuffer(body) || body.length === 0) {
+      throw new ApiError('bad_request', 'send the recording as the body, typed audio/*');
+    }
+    return voice.ask(id, user.sub, { data: body, type });
+  });
+
+  /** Watching is public (decision 15), so alerts are too; a signed-in fan's are linked to them. */
+  const pushService = (request: FastifyRequest): PushService => {
+    if (!push) throw new ApiError('not_found', 'alerts are not available');
+    if (request.method === 'POST' && !pushChanges.take(clientIp(request))) {
+      throw new ApiError('rate_limited', 'too many changes, try again in a minute');
+    }
+    return push;
+  };
+  app.get('/api/push/key', (request) => ({ publicKey: pushService(request).publicKey }));
+  app.post('/api/push/subscribe', async (request) => {
+    const service = pushService(request);
+    const body = parse(PushSubscribeRequest, request.body);
+    const { authorization } = request.headers;
+    const user = authorization === undefined ? undefined : await auth.verify(authorization);
+    return service.subscribe(body, user?.sub ?? null);
+  });
+  app.post('/api/push/unsubscribe', async (request) => {
+    const service = pushService(request);
+    const { matchId, endpoint } = parse(PushUnsubscribeRequest, request.body);
+    await service.unsubscribe(matchId, endpoint);
+    return { ok: true };
+  });
+
   app.get('/api/matches/:id/summaries', async (request) => {
     const { id } = parse(Params, request.params);
     return { summaries: await summaries.list(id) };

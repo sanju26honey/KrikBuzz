@@ -6,6 +6,7 @@ import {
   inningsSummaries,
   matches,
   predictions,
+  pushSubscriptions,
   timeline,
   users,
 } from '@krikbuzz/db';
@@ -207,6 +208,33 @@ export function createDbStore(db: Db): Store {
     },
     async saveSummary(summary) {
       await db.insert(inningsSummaries).values(summary).onConflictDoNothing();
+    },
+    async savePushSubscription(subscription) {
+      const { userId, keys, expiresAt } = subscription;
+      await db
+        .insert(pushSubscriptions)
+        .values(subscription)
+        .onConflictDoUpdate({
+          target: [pushSubscriptions.endpoint, pushSubscriptions.matchId],
+          set: { userId, keys, expiresAt },
+        });
+    },
+    async deletePushSubscription(endpoint, matchId) {
+      await db
+        .delete(pushSubscriptions)
+        .where(
+          and(
+            eq(pushSubscriptions.endpoint, endpoint),
+            matchId === undefined ? undefined : eq(pushSubscriptions.matchId, matchId),
+          ),
+        );
+    },
+    listPushSubscriptions: () => db.select().from(pushSubscriptions),
+    async markPushSent(endpoint, at) {
+      await db
+        .update(pushSubscriptions)
+        .set({ lastSentAt: at })
+        .where(eq(pushSubscriptions.endpoint, endpoint));
     },
   };
 }

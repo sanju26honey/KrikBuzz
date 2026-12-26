@@ -13,7 +13,15 @@ import type {
 import { createStore } from 'zustand/vanilla';
 import { fetchBalls, fetchMatches } from './api';
 import { addMessage, type ChatState, emptyChat, latestPage, olderPage, retract } from './chat';
-import { loadMatch, loadMatchList, saveMatch, saveMatchList, wipeMatch } from './db';
+import {
+  loadMatch,
+  loadMatchList,
+  loadSummaries,
+  saveMatch,
+  saveMatchList,
+  saveSummaries,
+  wipeMatch,
+} from './db';
 import { overKey } from './predict';
 import { type Connection, openSocket, type SocketOptions } from './socket';
 
@@ -179,13 +187,13 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     void wipeMatch(matchId);
   };
 
+  const keyed = (summaries: readonly InningsSummary[]) =>
+    Object.fromEntries(summaries.map((one) => [`${one.editionId}/${one.innings}`, one]));
+
   const addSummaries = (summaries: readonly InningsSummary[]): void => {
-    store.setState((s) => ({
-      summaries: {
-        ...s.summaries,
-        ...Object.fromEntries(summaries.map((one) => [`${one.editionId}/${one.innings}`, one])),
-      },
-    }));
+    if (summaries.length === 0) return;
+    store.setState((s) => ({ summaries: { ...s.summaries, ...keyed(summaries) } }));
+    void saveSummaries(matchId, Object.values(store.getState().summaries));
   };
 
   const onMessage = (message: ServerMessage): void => {
@@ -250,8 +258,14 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
   const start = async (): Promise<void> => {
     const mine = ++run;
     stopped = false;
-    const [cached, list] = await Promise.all([loadMatch(matchId), loadMatchList()]);
+    const [cached, list, summaries] = await Promise.all([
+      loadMatch(matchId),
+      loadMatchList(),
+      loadSummaries(matchId),
+    ]);
     if (mine !== run) return;
+    // Anything the server has sent meanwhile is newer than the saved copy.
+    store.setState((s) => ({ summaries: { ...keyed(summaries), ...s.summaries } }));
     const { record, balls } = cached;
     if (record) {
       epochId = record.epochId;

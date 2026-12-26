@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { geminiProvider, groqProvider, LlmError } from '../src/index.js';
+import { geminiProvider, groqProvider, groqTranscriber, LlmError } from '../src/index.js';
 
 const request = { system: 'sys', prompt: 'ask', maxTokens: 100, draft: 'never sent' };
 const signal = new AbortController().signal;
@@ -65,5 +65,29 @@ describe('gemini', () => {
     const provider = geminiProvider('k', 'gemini-3.6-flash', fake);
     expect(await provider.complete(request, { signal, onToken: () => undefined })).toBe('a b');
     expect(sent(fake).url).toContain(':streamGenerateContent?alt=sse');
+  });
+});
+
+describe('groq transcriber', () => {
+  it('uploads the recording under a name that tells its format', async () => {
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ text: 'what is the score' })));
+    const transcriber = groqTranscriber('key', 'whisper-large-v3-turbo', fetcher);
+    const heard = await transcriber.transcribe(
+      { data: new Uint8Array([1, 2, 3]), type: 'audio/mp4;codecs=mp4a' },
+      AbortSignal.timeout(1000),
+    );
+    expect(heard).toBe('what is the score');
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(url).toBe('https://api.groq.com/openai/v1/audio/transcriptions');
+    const form = init!.body as FormData;
+    expect((form.get('file') as File).name).toBe('question.mp4');
+    expect(form.get('model')).toBe('whisper-large-v3-turbo');
+  });
+
+  it('throws on a refusal', async () => {
+    const transcriber = groqTranscriber('key', 'm', () => Promise.resolve(new Response('', { status: 429 })));
+    await expect(
+      transcriber.transcribe({ data: new Uint8Array(1), type: 'audio/webm' }, AbortSignal.timeout(1000)),
+    ).rejects.toThrow('429');
   });
 });

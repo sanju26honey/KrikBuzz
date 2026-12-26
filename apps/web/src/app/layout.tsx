@@ -6,9 +6,17 @@ import './globals.css';
 export const metadata: Metadata = {
   title: { default: 'KrikBuzz Live', template: '%s | KrikBuzz Live' },
   description: 'Live ball-by-ball cricket from the KrikBuzz league.',
+  icons: { icon: '/icons/icon-192.png', apple: '/icons/apple-touch-icon.png' },
+  // iOS allows alerts only from the Home Screen app.
+  appleWebApp: { capable: true, title: 'KrikBuzz' },
 };
 
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#12406b',
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

@@ -10,6 +10,7 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
+    "test:e2e": "playwright test -c e2e",
     "test:live": "node scripts/test-live.mjs",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write . && eslint --fix .",
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",

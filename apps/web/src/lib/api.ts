@@ -13,9 +13,14 @@ import {
   MyPredictionsResponse,
   type PredictionRequest,
   PredictionResponse,
+  PushKeyResponse,
+  PushSubscribeRequest,
+  PushSubscribeResponse,
+  PushUnsubscribeResponse,
   ReportResponse,
   type SignupRequest,
   SummariesResponse,
+  VoiceAskResponse,
 } from '@krikbuzz/contracts';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
@@ -38,9 +43,13 @@ async function call(
     signal: AbortSignal.timeout(timeoutMs),
     headers: {
       ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(body === undefined
+        ? {}
+        : { 'content-type': body instanceof Blob ? body.type : 'application/json' }),
     },
-    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    ...(body === undefined
+      ? {}
+      : { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) }),
   });
   if (!response.ok) {
     const failure = ErrorResponse.safeParse(await response.json().catch(() => null));
@@ -98,4 +107,33 @@ export async function reportChat(matchId: string, token: string, messageId: stri
 export async function fetchSummaries(matchId: string) {
   const answer = await call(`/api/matches/${matchId}/summaries`, { timeoutMs: 20_000 });
   return SummariesResponse.parse(answer).summaries;
+}
+
+/** undefined when the server sends no alerts. */
+export async function fetchPushKey(): Promise<string | undefined> {
+  try {
+    return PushKeyResponse.parse(await get('/api/push/key')).publicKey;
+  } catch (failure) {
+    if (failure instanceof ApiFailure && failure.status === 404) return undefined;
+    throw failure;
+  }
+}
+
+export async function subscribePush(body: PushSubscribeRequest, token?: string): Promise<number> {
+  const options = { body, ...(token === undefined ? {} : { token }) };
+  return PushSubscribeResponse.parse(await call('/api/push/subscribe', options)).expiresAt;
+}
+
+export async function unsubscribePush(matchId: string, endpoint: string): Promise<void> {
+  PushUnsubscribeResponse.parse(await call('/api/push/unsubscribe', { body: { matchId, endpoint } }));
+}
+
+/** A recorded question; slow, as it is transcribed before it is answered. */
+export async function askByVoice(matchId: string, token: string, recording: Blob): Promise<VoiceAskResponse> {
+  const answer = await call(`/api/matches/${matchId}/ask/voice`, {
+    token,
+    body: recording,
+    timeoutMs: 30_000,
+  });
+  return VoiceAskResponse.parse(answer);
 }

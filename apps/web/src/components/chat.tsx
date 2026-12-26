@@ -98,6 +98,7 @@ function Messages({
                 size="icon"
                 className="text-muted-foreground size-11 shrink-0"
                 aria-label={`Report message from ${m.name}: ${m.text}`}
+                disabled={state.connection === 'offline'}
                 title="Report"
                 onClick={() => {
                   onReport(m);
@@ -141,7 +142,7 @@ function Composer({ state, actions }: { state: LiveState; actions: Actions }) {
     slowSeconds.current = state.slowSeconds;
   }, [state.slowSeconds]);
 
-  if (!session) return <SignIn purpose="chat" />;
+  if (!session) return <SignIn purpose="chat" offline={state.connection === 'offline'} />;
   const blocked = busy || wait > 0 || state.connection === 'offline';
 
   const send = async (words: string) => {

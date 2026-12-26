@@ -195,6 +195,62 @@ export const AskStreamEvent = z.discriminatedUnion('event', [
 ]);
 export type AskStreamEvent = z.infer<typeof AskStreamEvent>;
 
+/** `POST /api/matches/:id/ask/voice` takes the recording as the body, typed `audio/*` (decision 31). */
+export const VoiceAskResponse = z.object({
+  /** What was heard. */
+  question: z.string(),
+  answer: z.string(),
+});
+export type VoiceAskResponse = z.infer<typeof VoiceAskResponse>;
+
+// ---- push ---------------------------------------------------------------------------------------
+
+/** `GET /api/push/key` — 404 when the server has no VAPID keys. */
+export const PushKeyResponse = z.object({ publicKey: z.string() });
+export type PushKeyResponse = z.infer<typeof PushKeyResponse>;
+
+const PushEndpoint = z.url({ protocol: /^https$/ }).max(1000);
+
+/** `POST /api/push/subscribe` — turns alerts for one match on, or keeps them on (decisions 30, 67). */
+export const PushSubscribeRequest = z.object({
+  matchId: MatchId,
+  /** `PushSubscription.toJSON()` of the browser. */
+  subscription: z.object({
+    endpoint: PushEndpoint,
+    keys: z.object({
+      p256dh: z.string().regex(/^[A-Za-z0-9_-]{87}=?$/),
+      auth: z.string().regex(/^[A-Za-z0-9_-]{22}(==)?$/),
+    }),
+  }),
+});
+export type PushSubscribeRequest = z.infer<typeof PushSubscribeRequest>;
+
+export const PushSubscribeResponse = z.object({
+  /** Alerts stop at this moment unless renewed. */
+  expiresAt: z.number().int(),
+});
+export type PushSubscribeResponse = z.infer<typeof PushSubscribeResponse>;
+
+/** `POST /api/push/unsubscribe` */
+export const PushUnsubscribeRequest = z.object({ matchId: MatchId, endpoint: PushEndpoint });
+export type PushUnsubscribeRequest = z.infer<typeof PushUnsubscribeRequest>;
+
+export const PushUnsubscribeResponse = z.object({ ok: z.literal(true) });
+
+/** What the API encrypts into a push message and the service worker shows. */
+export const PushPayload = z.object({
+  matchId: MatchId,
+  title: z.string(),
+  body: z.string(),
+  /** A new notification replaces the one with the same tag (decision 67). */
+  tag: z.string(),
+  /** Where a tap goes, as a path on the web app. */
+  url: z.string().startsWith('/'),
+  /** Shown even when the match is on screen: the alert that alerts are about to stop. */
+  always: z.boolean().optional(),
+});
+export type PushPayload = z.infer<typeof PushPayload>;
+
 // ---- innings summaries --------------------------------------------------------------------------
 
 export const InningsSummary = z.object({

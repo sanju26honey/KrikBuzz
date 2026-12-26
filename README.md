@@ -26,8 +26,16 @@ To run the API, copy `apps/api/.env.example` to `apps/api/.env`, start Postgres 
 then `pnpm build` and `pnpm --filter @krikbuzz/api start`. Its integration test runs when `DATABASE_URL` and
 `REDIS_URL` are set.
 
+The service worker (offline, install, alerts) is off in `next dev`; to try it, `pnpm build` and then
+`pnpm --filter @krikbuzz/web start`. Alerts need VAPID keys in `apps/api/.env`
+(`pnpm --filter @krikbuzz/api exec web-push generate-vapid-keys`); without them the switch is hidden.
+
+`pnpm test:e2e` (after `pnpm build`) runs Playwright on a phone-sized screen. It starts the API, one hub and
+the web app; without `DATABASE_URL` the API uses an in-memory store, so no database is needed. It uses Edge
+locally and Playwright's Chromium in CI.
+
 LLM keys (`GROQ_API_KEY`, `GEMINI_API_KEY`) are optional: without them a fake provider answers. With real keys in
-`apps/api/.env`, `pnpm test:live` makes one real call to each provider.
+`apps/api/.env`, `pnpm test:live` makes one real call to each provider (Groq, Gemini and Whisper).
 
 ## Getting started
 

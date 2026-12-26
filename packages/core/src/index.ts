@@ -5,6 +5,7 @@ export * from './llm/gemini.js';
 export * from './llm/governor.js';
 export * from './llm/groq.js';
 export * from './llm/redis-store.js';
+export * from './llm/transcribe.js';
 export * from './llm/types.js';
 export * from './presence.js';
 export {
