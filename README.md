@@ -62,4 +62,4 @@ Run a hub after building: `pnpm --filter @krikbuzz/hub start`, then connect to `
 If Windows Smart App Control blocks the uWebSockets.js binary, the hub cannot start on that PC and its socket
 contract tests are skipped locally. CI (Linux) always runs them.
 
-Local databases: see [infra/README.md](infra/README.md).
+Local databases: see [infra/README.md](infra/README.md). Deploying: [infra/DEPLOY.md](infra/DEPLOY.md).

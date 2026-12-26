@@ -57,6 +57,16 @@ jobs:
         run: |
           pnpm db:generate
           test -z "$(git status --porcelain packages/db/drizzle)" || { git status --porcelain packages/db/drizzle; exit 1; }
+      - name: Hub image builds and serves (it is what Render runs)
+        run: |
+          docker build -f apps/hub/Dockerfile -t krikbuzz-hub .
+          docker run -d --name hub -p 8090:8081 krikbuzz-hub
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8090/health \
+            || { docker logs hub; exit 1; }
+          docker rm -f hub
+      - name: Router bundles for Cloudflare
+        working-directory: apps/router
+        run: npx --yes wrangler@4 deploy --dry-run
       - uses: grafana/setup-k6-action@v1
       # A small run that proves the script and two hubs work; the real one is run by hand against production.
       - name: Load test script against two hubs
