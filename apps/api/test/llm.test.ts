@@ -18,7 +18,7 @@ import { VoiceService } from '../src/voice-service.js';
 import { createMemoryStore } from './memory-store.js';
 
 const INTERVAL = 2500;
-const engine = new MatchEngine(defaultMatches({ epochMs: 0 })[0]);
+const engine = new MatchEngine(defaultMatches({ epochMs: 0 })[0]!);
 const played = engine.balls(0, 700);
 const firstWicket = played.find((b) => b.seq > 5 && b.wicket)!;
 const firstInningsEnd = played.find((b) => b.inningsEnd)!;
