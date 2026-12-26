@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Ball, MatchState, Score } from './ball.js';
-import { ChatMessage, LeaderboardEntry } from './rest.js';
+import { ChatMessage, InningsSummary, LeaderboardEntry } from './rest.js';
 import {
   EditionId,
   Innings,
@@ -87,13 +87,7 @@ export const ReactionsMsg = z.object({
   counts: z.record(ReactionEmoji, z.number().int().nonnegative()),
 });
 
-export const InningsSummaryMsg = z.object({
-  type: z.literal('innings_summary'),
-  editionId: EditionId,
-  innings: Innings,
-  summary: z.string(),
-  highlights: z.array(z.string()).length(3),
-});
+export const InningsSummaryMsg = InningsSummary.extend({ type: z.literal('innings_summary') });
 
 export const MatchResetMsg = z.object({
   type: z.literal('match_reset'),

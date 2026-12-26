@@ -1,6 +1,6 @@
 /**
  * The two word filters of chat (decision 22). `blockedReason` runs on every send and must be instant.
- * `isAbusive` judges a reported message: it stands in for the LLM review until the provider chain exists.
+ * `isAbusive` judges a reported message before the LLM review, and alone when no model can be asked.
  */
 
 const LOOKALIKES: Record<string, string> = { '@': 'a', $: 's', '0': 'o', '1': 'i', '3': 'e', '!': 'i' };

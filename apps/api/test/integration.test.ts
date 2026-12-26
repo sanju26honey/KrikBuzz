@@ -8,6 +8,7 @@ import { Auth } from '../src/auth.js';
 import { ChatService } from '../src/chat-service.js';
 import { createDbStore } from '../src/db-store.js';
 import { MatchService } from '../src/match-service.js';
+import { llmServices } from './llm-services.js';
 import { PredictionService } from '../src/prediction-service.js';
 
 const { DATABASE_URL, REDIS_URL } = process.env;
@@ -34,6 +35,7 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () =>
       matches,
       predictions,
       chat: new ChatService({ matches, store, publish: publisher.send }),
+      ...llmServices(matches, store),
     });
 
     const received: TimelineEntry[][] = [];
@@ -86,6 +88,18 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () =>
     expect(await store.settleOver(key, '0-5', new Date())).toBe(0);
     expect(await store.savePrediction({ ...pick, bucket: '0-5' })).toBe(false);
     expect((await store.userPredictions(user!.id, key.editionId))[0]).toMatchObject({ points: 10 });
+    // Summaries: the first one written for an innings stays.
+    const written = {
+      editionId: key.editionId,
+      innings: 1 as const,
+      summary: 's',
+      highlights: ['a', 'b', 'c'],
+    };
+    await store.saveSummary({ ...written, provider: 'fake:echo' });
+    await store.saveSummary({ ...written, summary: 'later', provider: 'fake:echo' });
+    expect(await store.findSummary(key.editionId, 1)).toEqual(written);
+    expect(await store.findSummary(key.editionId, 2)).toBeUndefined();
+
     const mineOnly = { userId: user!.id, name: 'Fan', points: 10, correct: 1 };
     expect(await store.standings('demo', { editionId: key.editionId }, 50)).toEqual([mineOnly]);
     expect(await store.standings('demo', { since: new Date(run - 1000) }, 50)).toContainEqual(mineOnly);

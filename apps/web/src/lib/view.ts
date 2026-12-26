@@ -12,6 +12,7 @@ export interface InningsView extends Innings {
 }
 
 export interface MatchView {
+  editionId: string;
   batting: TeamRef | undefined;
   bowling: TeamRef | undefined;
   innings: 1 | 2;
@@ -95,6 +96,7 @@ export function viewOf(state: LiveState): MatchView | null {
   const ofInnings = inEdition.filter((b) => b.innings === number);
 
   return {
+    editionId: edition,
     batting,
     bowling,
     innings: number,

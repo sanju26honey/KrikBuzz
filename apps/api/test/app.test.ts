@@ -13,6 +13,7 @@ import { Auth } from '../src/auth.js';
 import { ChatService } from '../src/chat-service.js';
 import { MatchService } from '../src/match-service.js';
 import { PredictionService } from '../src/prediction-service.js';
+import { llmServices } from './llm-services.js';
 import { createMemoryStore } from './memory-store.js';
 
 const INTERVAL = 2500;
@@ -39,6 +40,7 @@ async function setup({ edgeKey }: { edgeKey?: string } = {}) {
     predictions,
     chat: new ChatService({ matches, store, now: () => now }),
     edgeKey,
+    ...llmServices(matches, store, () => now),
     now: () => now,
   });
 

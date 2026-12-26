@@ -5,6 +5,7 @@ import type {
   OverKey,
   PredictionRecord,
   Store,
+  SummaryRecord,
   UserRecord,
 } from '../src/store.js';
 
@@ -16,6 +17,7 @@ export function createMemoryStore(): Store {
   const sameOver = (a: OverKey, b: OverKey) =>
     a.editionId === b.editionId && a.innings === b.innings && a.over === b.over;
   const chats: ChatRecord[] = [];
+  const summaries = new Map<string, SummaryRecord>();
   const key = (matchId: string, epochId: number) => `${matchId}:${epochId}`;
   return {
     findUserByEmail: (email) => Promise.resolve(users.get(email)),
@@ -107,6 +109,17 @@ export function createMemoryStore(): Store {
       const chat = chats.find((c) => c.id === id && !c.retracted);
       if (chat) chat.retracted = true;
       return Promise.resolve(chat !== undefined);
+    },
+    findSummary: (editionId, innings) => {
+      const row = summaries.get(`${editionId}/${innings}`);
+      if (!row) return Promise.resolve(undefined);
+      const { provider: _, ...summary } = row;
+      return Promise.resolve(summary);
+    },
+    saveSummary: (summary) => {
+      const k = `${summary.editionId}/${summary.innings}`;
+      if (!summaries.has(k)) summaries.set(k, summary);
+      return Promise.resolve();
     },
   };
 }

@@ -98,6 +98,13 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 74 | Node version | **Node 26 LTS** pinned in `.nvmrc`, `engines` and Render; fall back to Node 24 only if uWebSockets.js lacks Node 26 binaries (uWS installs from its GitHub tag, not npm) |
 | 75 | Git workflow | Short-lived branch per milestone (e.g. `m2-engine`), PR into `main` with CI required, squash merge, Conventional Commits; `main` always deployable (it auto-deploys) |
 | 76 | Lint / format | ESLint (typescript-eslint strict, type-checked) + Prettier, with a lefthook pre-commit hook on changed files. Biome and Turborepo dropped: Windows Smart App Control on the dev PC blocks their native binaries; tools must run inside Node. TypeScript pinned to 6.0 (typescript-eslint supports < 6.1) |
+| 77 | LLM budgets | Per model, from env (`GROQ_RPM`/`RPD`, `GEMINI_RPM`/`RPD`, default 10/100). Wicket commentary may use only `LLM_COMMENTARY_SHARE` (0.5) of each day, so it cannot starve Ask and summaries |
+| 78 | Default models | Groq `openai/gpt-oss-120b`, `gpt-oss-20b`; Gemini `gemini-3.5-flash-lite`, `3.1-flash-lite`, `3.6-flash` (model lists checked 2026-12-26 in provider docs; no real call made yet). `GROQ_MODELS` / `GEMINI_MODELS` override |
+| 79 | No keys | Development answers from the fake provider; production (recognised by `EDGE_KEY`) uses templates only |
+| 80 | LLM deadlines | 3 s per attempt, one retry after a timeout or 5xx, 7 s for the whole chain (commentary 4 s, report review 5 s). 429 opens the breaker for `retry-after` |
+| 81 | Ask stream | SSE events `token {text}`, `reset` (drop the tokens: that provider failed), `done {answer}`; `done` is authoritative. Cached and fast-path answers send only `done` |
+| 82 | Summaries | `GET /api/matches/:id/summaries` (public) returns the finished innings of the current and previous edition, writing missing ones. Model summaries are stored in Postgres; template ones are held 10 min and then retried. No Upstash copy: only the API reads them |
+| 83 | Presence | `presence:{matchId}` is a sorted set of hub ids scored by expiry (5 min, renewed at half), so one hub cannot clear another's viewers and a dead hub lapses |
 | — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup; Render deploys from `render.yaml` on push to `main`, Vercel via Git integration, Worker via a `wrangler` GitHub Action; Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
 | 35 | Ball persistence | Save **every** ball: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free) |
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
@@ -244,8 +251,8 @@ leaderboard and match list.
 | `ev:{matchId}` (pub/sub channel) | non-ball events to both hubs |
 | `cp:{matchId}:{editionId}` | generator checkpoint |
 | `tl:{matchId}` | cached override timeline |
-| `presence:{matchId}` | whether any hub has viewers (set on 0↔1 transitions only) |
-| `llm:ask:…`, `llm:review:{msgId}`, `llm:sum:{editionId}:{innings}` | LLM caches |
+| `presence:{matchId}` | which hubs have viewers (written on 0↔1 transitions and renewals, decision 83) |
+| `llm:ask:…` | Ask answers, 1 h (review verdicts are held in the API's memory, summaries in Postgres) |
 | `gov:{provider}:{model}:rpm/rpd` | governor counters |
 Rate limits run in-process per instance (no Upstash cost).
 

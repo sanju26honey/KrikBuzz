@@ -1,6 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import {
+  AskQuery,
+  AskRequest,
+  type AskStreamEvent,
   BallsQuery,
   ChatHistoryQuery,
   ChatRequest,
@@ -13,11 +16,13 @@ import {
   SignupRequest,
   SimulateRequest,
 } from '@krikbuzz/contracts';
-import Fastify, { type FastifyError, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Auth } from './auth.js';
 import type { ChatService } from './chat-service.js';
 import { ApiError } from './errors.js';
+import type { AskService } from './llm/ask-service.js';
+import type { SummaryService } from './llm/summary-service.js';
 import type { MatchService } from './match-service.js';
 import type { PredictionService } from './prediction-service.js';
 import { RateLimiter } from './rate-limit.js';
@@ -32,6 +37,8 @@ export interface AppOptions {
   matches: MatchService;
   predictions: PredictionService;
   chat: ChatService;
+  ask: AskService;
+  summaries: SummaryService;
   webOrigin?: string | undefined;
   edgeKey?: string | undefined;
   logger?: boolean;
@@ -52,8 +59,32 @@ function sameSecret(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+/**
+ * Server-sent events over a hijacked reply. Nothing is written until the first event, so a refusal before
+ * that is still an ordinary JSON error.
+ */
+function eventStream(reply: FastifyReply) {
+  let open = false;
+  return (message: AskStreamEvent): void => {
+    if (!open) {
+      open = true;
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        // Fastify's own headers, CORS among them.
+        ...(reply.getHeaders() as Record<string, string>),
+        'content-type': 'text/event-stream; charset=utf-8',
+        // `no-transform` stops a proxy from compressing, which would hold the tokens back.
+        'cache-control': 'no-store, no-transform',
+      });
+    }
+    if (!reply.raw.destroyed) {
+      reply.raw.write(`event: ${message.event}\ndata: ${JSON.stringify(message.data)}\n\n`);
+    }
+  };
+}
+
 export async function buildApp(options: AppOptions) {
-  const { auth, matches, predictions, chat, edgeKey } = options;
+  const { auth, matches, predictions, chat, ask, summaries, edgeKey } = options;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
   const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
 
@@ -146,6 +177,37 @@ export async function buildApp(options: AppOptions) {
     }
     await chat.report(id, messageId, user.sub);
     return { ok: true };
+  });
+
+  app.post('/api/matches/:id/ask', async (request, reply) => {
+    const user = await auth.verify(request.headers.authorization);
+    const { id } = parse(Params, request.params);
+    const { stream } = parse(AskQuery, request.query);
+    const { question } = parse(AskRequest, request.body);
+    if (stream === '0') return { answer: await ask.ask(id, user.sub, question) };
+
+    const send = eventStream(reply);
+    try {
+      const answer = await ask.ask(id, user.sub, question, {
+        onToken: (text) => {
+          send({ event: 'token', data: { text } });
+        },
+        onReset: () => {
+          send({ event: 'reset', data: {} });
+        },
+      });
+      send({ event: 'done', data: { answer } });
+    } catch (error) {
+      // Before the first event the reply is still ordinary, and the error handler answers.
+      if (!reply.sent) throw error;
+      request.log.error(error);
+    }
+    reply.raw.end();
+    return reply;
+  });
+  app.get('/api/matches/:id/summaries', async (request) => {
+    const { id } = parse(Params, request.params);
+    return { summaries: await summaries.list(id) };
   });
 
   app.post('/api/matches/:id/simulate', async (request) => {

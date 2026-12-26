@@ -184,6 +184,31 @@ export type AskRequest = z.infer<typeof AskRequest>;
 export const AskResponse = z.object({ answer: z.string() });
 export type AskResponse = z.infer<typeof AskResponse>;
 
+/** `?stream=1` answers with server-sent events carrying these; `done` holds the whole, final answer. */
+export const AskQuery = z.object({ stream: z.enum(['0', '1']).default('0') });
+
+export const AskStreamEvent = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('token'), data: z.object({ text: z.string() }) }),
+  /** The tokens so far came from a provider that failed; drop them. */
+  z.object({ event: z.literal('reset'), data: z.object({}) }),
+  z.object({ event: z.literal('done'), data: AskResponse }),
+]);
+export type AskStreamEvent = z.infer<typeof AskStreamEvent>;
+
+// ---- innings summaries --------------------------------------------------------------------------
+
+export const InningsSummary = z.object({
+  editionId: EditionId,
+  innings: Innings,
+  summary: z.string(),
+  highlights: z.array(z.string()).length(3),
+});
+export type InningsSummary = z.infer<typeof InningsSummary>;
+
+/** `GET /api/matches/:id/summaries` — the finished innings of the current and previous edition. */
+export const SummariesResponse = z.object({ summaries: z.array(InningsSummary) });
+export type SummariesResponse = z.infer<typeof SummariesResponse>;
+
 // ---- admin simulate -----------------------------------------------------------------------------
 
 export const InjectKind = z.enum(['wicket', 'six', 'innings_end']);

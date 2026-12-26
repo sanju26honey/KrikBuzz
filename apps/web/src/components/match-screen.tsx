@@ -6,6 +6,7 @@ import {
   BaseballIcon,
   ChatCircleIcon,
   ListNumbersIcon,
+  QuestionIcon,
   TargetIcon,
   WifiSlashIcon,
 } from '@phosphor-icons/react';
@@ -15,22 +16,26 @@ import { useStore } from 'zustand';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { fetchSummaries } from '@/lib/api';
 import { evictStale } from '@/lib/db';
 import { ballEvent, oversText } from '@/lib/innings';
 import { createLiveMatch, type LiveState } from '@/lib/live-match';
 import { viewOf, type MatchView } from '@/lib/view';
+import { Ask } from './ask';
 import { Chat } from './chat';
 import { Feed } from './feed';
 import { Predict } from './predict';
 import { CompactScore, Scoreboard } from './scoreboard';
 import { Scorecard } from './scorecard';
 import { Settings, useAnnounceAll } from './settings';
+import { recentSummaries, SummaryCard } from './summaries';
 
 const TABS = [
   { value: 'live', label: 'Live', Icon: BaseballIcon },
   { value: 'scorecard', label: 'Scorecard', Icon: ListNumbersIcon },
   { value: 'predict', label: 'Predict', Icon: TargetIcon },
   { value: 'chat', label: 'Chat', Icon: ChatCircleIcon },
+  { value: 'ask', label: 'Ask', Icon: QuestionIcon },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
@@ -43,7 +48,12 @@ function useLiveMatch(matchId: string) {
     match.start();
     return match.stop;
   }, [match]);
-  return { state: useStore(match.store), retry: match.retry, chat: match.chat };
+  return {
+    state: useStore(match.store),
+    retry: match.retry,
+    chat: match.chat,
+    addSummaries: match.addSummaries,
+  };
 }
 
 /** Speaks wickets, boundaries and over totals; every ball only if asked, as one lands every 2.5 s. */
@@ -98,7 +108,7 @@ function StatusNote({ view }: { view: MatchView }) {
 }
 
 export function MatchScreen({ matchId }: { matchId: string }) {
-  const { state, retry, chat } = useLiveMatch(matchId);
+  const { state, retry, chat, addSummaries } = useLiveMatch(matchId);
   const view = useMemo(() => viewOf(state), [state]);
   const [tab, setTab] = useState<Tab>('live');
   const [compact, setCompact] = useState(false);
@@ -110,6 +120,18 @@ export function MatchScreen({ matchId }: { matchId: string }) {
   useEffect(() => {
     document.title = `${title} | KrikBuzz Live`;
   }, [title]);
+
+  // Opening a match, and each innings that ends while it is open, asks for the summaries (decision 18).
+  const summaryKey = view && `${view.editionId}/${view.innings}/${view.status === 'innings_break'}`;
+  useEffect(() => {
+    if (summaryKey === null) return;
+    void fetchSummaries(matchId).then(addSummaries, () => {
+      // Offline or the API is waking: the next innings asks again.
+    });
+  }, [matchId, summaryKey, addSummaries]);
+  const summaries = view ? recentSummaries(state.summaries, view.editionId) : [];
+  // An innings break lasts one ball, so the summary stays up for the first two overs that follow.
+  const [latest] = view && (view.status === 'innings_break' || view.score.legalBalls < 12) ? summaries : [];
 
   useEffect(() => {
     const node = boardEnd.current;
@@ -197,16 +219,27 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                   onTouchEnd={onTouchEnd}
                 >
                   <TabsContent forceMount value="live" className={panel}>
-                    <Feed key={view.feed[0]?.editionId} feed={view.feed} />
+                    <div className="space-y-4">
+                      {latest && <SummaryCard {...latest} />}
+                      <Feed key={view.feed[0]?.editionId} feed={view.feed} />
+                    </div>
                   </TabsContent>
                   <TabsContent forceMount value="scorecard" className={panel}>
-                    <Scorecard innings={view.scorecard} />
+                    <div className="space-y-4">
+                      {summaries.map((one) => (
+                        <SummaryCard key={`${one.summary.editionId}/${one.summary.innings}`} {...one} />
+                      ))}
+                      <Scorecard innings={view.scorecard} />
+                    </div>
                   </TabsContent>
                   <TabsContent forceMount value="predict" className={panel}>
                     <Predict state={state} />
                   </TabsContent>
                   <TabsContent forceMount value="chat" className={panel}>
                     <Chat state={state} actions={chat} />
+                  </TabsContent>
+                  <TabsContent forceMount value="ask" className={panel}>
+                    <Ask matchId={matchId} view={view} />
                   </TabsContent>
                 </div>
               </>
@@ -225,7 +258,7 @@ export function MatchScreen({ matchId }: { matchId: string }) {
         aria-label="Match sections"
         className="bg-card fixed inset-x-0 bottom-0 z-30 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
-        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-4 gap-2 bg-transparent p-2">
+        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-5 gap-1 bg-transparent p-2">
           {TABS.map(({ value, label, Icon }) => (
             <TabsTrigger
               key={value}

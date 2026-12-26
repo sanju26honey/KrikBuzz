@@ -1,5 +1,17 @@
 import { z } from 'zod';
 
+const list = (fallback: string) =>
+  z
+    .string()
+    .default(fallback)
+    .transform((s) =>
+      s
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean),
+    );
+const budget = (fallback: number) => z.coerce.number().int().nonnegative().default(fallback);
+
 const Env = z
   .object({
     PORT: z.coerce.number().int().min(0).max(65_535).default(8080),
@@ -13,6 +25,18 @@ const Env = z
     WEB_ORIGIN: z.url().optional(),
     /** Set in production: only requests carrying it (from the Worker) are served. */
     EDGE_KEY: z.string().min(16).optional(),
+    /** LLM keys are optional; see `llm/providers.ts` for what happens without them. */
+    GROQ_API_KEY: z.string().min(1).optional(),
+    GROQ_MODELS: list('openai/gpt-oss-120b,openai/gpt-oss-20b'),
+    /** Free-tier budgets per model; unverified on a real key, so conservative. */
+    GROQ_RPM: budget(10),
+    GROQ_RPD: budget(100),
+    GEMINI_API_KEY: z.string().min(1).optional(),
+    GEMINI_MODELS: list('gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash'),
+    GEMINI_RPM: budget(10),
+    GEMINI_RPD: budget(100),
+    /** The part of each day's LLM budget wicket commentary may use. */
+    LLM_COMMENTARY_SHARE: z.coerce.number().min(0).max(1).default(0.5),
     MATCH_EPOCH_MS: z.coerce.number().int().nonnegative().optional(),
     MATCH_INTERVAL_MS: z.coerce.number().int().min(50).max(3000).optional(),
   })
