@@ -41,7 +41,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 14 | Side-effect owner | The API is the only process that calls the LLM, settles predictions and writes to Supabase |
 | 15 | Access | Watching is public; predict, chat, report and Ask need a JWT |
 | 16 | Auth | bcrypt cost 10 (decision 58); HS256 JWT, 7-day expiry, claims `{sub, name, role}`; admin account seeded from env (decision 60); verified with no DB hit |
-| 17 | Commentary | Instant template line on every ball. LLM rewrite **only for wickets** on watched balls (decision 69); boundaries, milestones and over summaries use rich templates. Unwatched balls: template only |
+| 17 | Commentary | Instant template line on every ball. LLM call **only for wickets** on watched balls (decisions 69 and 93); boundaries, milestones and over summaries use rich templates. Unwatched balls: template only |
 | 18 | AI innings summary | Mandatory for every innings someone watched or later opens; generated lazily, cached forever |
 | 19 | LLM providers | Chain: several Groq models → several free Gemini Flash models → template; governor tracks each provider/model (decision 46 supersedes the earlier "one Groq model" choice) |
 | 20 | Ask streaming | Contract JSON endpoint unchanged; `?stream=1` returns SSE tokens for the UI |
@@ -85,7 +85,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 61 | Limits (looser) | Ask 10/min and 100/day per user (fast-path answers don't count); max 50 WebSockets per IP; `LOADTEST_KEY` bypasses the per-IP cap |
 | 62 | TDD | Tests first for engine, predictions and the contract; UI components tested after |
 | 63 | Live LLM in tests | Local fake provider always (can simulate 429/timeouts); opt-in `pnpm test:live` makes 3 real calls (Groq, Gemini, Whisper), never automatic |
-| 64 | CI | GitHub Actions: unit, determinism, contract, chaos on every push (Redis + Postgres service containers); Playwright on PRs |
+| 64 | CI | GitHub Actions: unit, determinism, contract, chaos on every push (Redis + Postgres service containers); Playwright on PRs; the hub image is built and started, the Worker bundled (dry run) and the load test script run small against two hubs |
 | 65 | Prod smoke | Run by hand before judging (no scheduled job) against the live `workers.dev` URL |
 | 66 | Follow for push | API follows (ticks) any match with ≥1 active push subscription, even with no viewers (clock calculation only, no LLM) |
 | 67 | Push anti-spam | Same notification `tag` (new replaces old); max one buzz per fan per 3 min, events in between folded into the next ("3 wickets and 2 sixes in 3 min! PUN 120/6"); subscription expires after 1 h with "Tap to keep alerts on" |
@@ -114,7 +114,8 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 90 | `/status` and `/metrics` | The page reads `GET /api/status` (public); the API asks each hub in `HUB_URLS` for its `/status`. Each service serves its own Prometheus `/metrics`; through the router they are `/metrics`, `/metrics/hub-a`, `/metrics/hub-b` (counts and timings only, no personal data) |
 | 91 | Latency samples | Network: every pong (one per socket per 20 s is cheap, and 1 in 20 would mean no data with few fans). Paint: every client reports every 20th delivery. Histograms are a small log-bucketed class of our own (20% steps), not the HDR library. Updates decision 26 |
 | 92 | Hub runtime | The hubs run on Render from `apps/hub/Dockerfile` (Debian 13): uWebSockets.js needs glibc 2.38 and Render's native Node runtime is Debian 12. The API stays on the native runtime |
-| — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup; Render deploys from `render.yaml` on push to `main`, Vercel via Git integration, Worker via a `wrangler` GitHub Action; Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
+| 93 | Wicket commentary | The template line shows at once; the model then writes a short, excited call that replaces it. It gets the template line, the dismissed batter's runs and balls, the bowler's figures and the score or chase, and may use only those names and numbers |
+| — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup (a blank value counts as unset; the API reduces `WEB_ORIGIN` to its origin); Render deploys from `render.yaml` on push to `main`, Vercel via Git integration (root `apps/web`, commands in `vercel.json`), Worker via the `Deploy router` GitHub workflow (`wrangler`, on changes to `apps/router`, off until the repository variable `DEPLOY_ROUTER` is `true`); Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
 | 35 | Ball persistence | Save **every** ball: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free) |
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
 | 37 | Upstash budget | `/status` shows commands used (Upstash usage API); at 80% LLM caches and presence stop using Upstash; at 95% chat falls back to per-hub only |
@@ -266,8 +267,9 @@ leaderboard and match list.
 Rate limits run in-process per instance (no Upstash cost).
 
 ## 11a. Security
-- Secrets only in Render / Worker env vars (JWT secret shared by API and hubs; LLM, Upstash, Supabase, VAPID keys).
-- Worker adds `X-Edge-Key`; Render services reject requests without it, except `/api/health` for the pinger.
+- Secrets only in Render / Worker env vars (JWT secret shared by API and hubs; LLM, Upstash, Supabase, VAPID keys). The router workflow also holds the Cloudflare token and a copy of
+  `EDGE_KEY` as GitHub Actions secrets.
+- Worker adds `X-Edge-Key`; Render services reject requests without it, except `/api/health` on the API and `/health` on the hubs, for the host's health check and the pinger.
 - CORS: REST only from the `vercel.app` origin; WS checks `Origin` but allows a missing one (scripted tests).
 - zod on every input; Drizzle parameterised SQL; React escaping; chat ≤280 chars, Ask ≤300 chars; client WS
   messages ≤1 KB and only `pong`, `ack`, reactions accepted.
@@ -307,6 +309,19 @@ Milestones:
 9. Second hub, kill-a-hub test, `/status`, `/metrics`, load test.
 10. Deploy to Render + Vercel; smoke-test the contract in production.
 
+**Deployed** (2026-12-26; how to repeat it: `infra/DEPLOY.md`):
+
+| Piece | Address |
+| --- | --- |
+| Web app (Vercel) | `https://krik-buzz-ten.vercel.app` |
+| Public API and `/ws` (Cloudflare Worker) | `https://krikbuzz.sanju26honey.workers.dev` |
+| API (Render) | `https://krikbuzz-api-q4bw.onrender.com` |
+| Hubs A and B (Render, Docker) | `https://krikbuzz-hub-a.onrender.com`, `https://krikbuzz-hub-b.onrender.com` |
+
+The database is reached through Supabase's **session** pooler (port 5432): Render needs IPv4, and the migration lock
+belongs to a session. `scripts/smoke.mjs` passed against the Worker on the day. Not yet run: the load test
+(decision 38).
+
 **Designed but not built** (as of milestone 9): saving every ball (decision 35), emoji reaction totals (decision 43),
 the Upstash 80% / 95% cut-offs (decision 37; `/status` only shows the count) and checkpoints in Upstash (section 5).
 
@@ -319,7 +334,7 @@ the Upstash 80% / 95% cut-offs (decision 37; `/status` only shows the count) and
 | Chaos | Vitest + Docker | kill a hub → contiguous seq; Upstash down → balls continue, chat degrades; LLM 429 → template, no errors | every push |
 | E2E | Playwright (mobile viewport) | live scoreboard, offline from IndexedDB, reconnect after airplane mode, predict/chat/Ask | pull requests |
 | Load | k6 | ~1,000 sockets across both hubs on Render: delivery p50/p99, failed connections | by hand before demo |
-| Prod smoke | script | health, signup, balls since, 10 s WS gap check against `workers.dev` | by hand before judging |
+| Prod smoke | `scripts/smoke.mjs` | health, signup, balls since, 10 s WS gap check against `workers.dev` | by hand before judging |
 Enablers: injectable clock (`now()`) in the engine; fake LLM provider by default; `pnpm test:live` opt-in.
 
 ## 14b. Verification checklist
