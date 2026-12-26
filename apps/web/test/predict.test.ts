@@ -1,7 +1,7 @@
 import type { Ball } from '@krikbuzz/contracts';
 import { defaultMatches, MatchEngine } from '@krikbuzz/engine';
 import { describe, expect, it } from 'vitest';
-import { lockSeconds, openOvers, overKey } from '../src/lib/predict';
+import { currentOver, lockSeconds, openOvers, overKey } from '../src/lib/predict';
 
 const engine = new MatchEngine(defaultMatches({ epochMs: 0 })[0]!);
 const balls: Ball[] = engine.balls(0, 600).map((b) => ({ ...b, hubTs: 0 }));
@@ -44,5 +44,19 @@ describe('open overs', () => {
 
   it('names an over', () => {
     expect(overKey({ editionId: 'demo:1:1', innings: 2, over: 7 })).toBe('demo:1:1/2/7');
+  });
+});
+
+describe('the over in progress', () => {
+  it('adds up its runs, extras included', () => {
+    const upTo = balls.findIndex((b) => b.over === 3 && b.ball === 4);
+    const held = balls.slice(0, upTo + 1);
+    const before = held.findLast((b) => b.over === 2);
+    expect(currentOver(held)).toEqual({
+      over: 3,
+      balls: 4,
+      runs: (held.at(-1)?.score.runs ?? 0) - (before?.score.runs ?? 0),
+    });
+    expect(currentOver([])).toBeUndefined();
   });
 });

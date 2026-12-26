@@ -75,7 +75,7 @@ function Messages({
       aria-live="off"
       aria-label="Chat messages"
       tabIndex={0}
-      className="h-[45dvh] min-h-56 overflow-y-auto overscroll-contain [overflow-anchor:none]"
+      className="h-[45dvh] min-h-56 overflow-y-auto overscroll-contain [overflow-anchor:none] max-lg:h-auto max-lg:min-h-0 max-lg:flex-1"
       onScroll={(e) => {
         const node = e.currentTarget;
         stuck.current = node.scrollHeight - node.scrollTop - node.clientHeight < EDGE_PX;
@@ -135,6 +135,7 @@ function Composer({ state, actions }: { state: LiveState; actions: Actions }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [wait, setWait] = useCooldown();
+  const [joining, setJoining] = useState(false);
 
   // The send that starts slow mode must see it, though it began before.
   const slowSeconds = useRef(state.slowSeconds);
@@ -142,7 +143,23 @@ function Composer({ state, actions }: { state: LiveState; actions: Actions }) {
     slowSeconds.current = state.slowSeconds;
   }, [state.slowSeconds]);
 
-  if (!session) return <SignIn purpose="chat" offline={state.connection === 'offline'} />;
+  // The form is tall, so it opens on request and the messages stay readable.
+  if (!session) {
+    return joining ? (
+      <div className="max-lg:min-h-0 max-lg:overflow-y-auto">
+        <SignIn purpose="chat" offline={state.connection === 'offline'} />
+      </div>
+    ) : (
+      <Button
+        className="h-11 w-full shrink-0"
+        onClick={() => {
+          setJoining(true);
+        }}
+      >
+        Join to chat
+      </Button>
+    );
+  }
   const blocked = busy || wait > 0 || state.connection === 'offline';
 
   const send = async (words: string) => {
@@ -163,13 +180,22 @@ function Composer({ state, actions }: { state: LiveState; actions: Actions }) {
   };
 
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2">
+    <div className="shrink-0 space-y-2">
+      {/* One swipeable row, which must not also swipe to the next section. */}
+      <div
+        className="flex gap-2 overflow-x-auto"
+        onTouchStart={(e) => {
+          e.stopPropagation();
+        }}
+        onTouchEnd={(e) => {
+          e.stopPropagation();
+        }}
+      >
         {QUICK.map((words) => (
           <Button
             key={words}
             variant="secondary"
-            className="h-11"
+            className="h-11 grow"
             disabled={blocked}
             onClick={() => {
               void send(words);
@@ -288,9 +314,9 @@ export function Chat({ state, actions }: { state: LiveState; actions: Actions })
   };
 
   return (
-    <div ref={ref}>
-      <section className="bg-card space-y-3 rounded-xl border p-3">
-        <h2 className="text-lg font-bold">Chat</h2>
+    <div ref={ref} className="max-lg:flex max-lg:min-h-0 max-lg:flex-1 max-lg:flex-col">
+      <section className="bg-card space-y-3 rounded-xl border p-3 max-lg:flex max-lg:min-h-0 max-lg:flex-1 max-lg:flex-col">
+        <h2 className="text-lg font-bold max-lg:sr-only">Chat</h2>
         <Messages
           state={state}
           more={more}
