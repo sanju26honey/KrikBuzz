@@ -36,6 +36,8 @@ interface Session {
   /** The last ping answered and ball acked, so one fan cannot flood the latency figures. */
   ponged?: number;
   acked?: number;
+  /** The newest ball when the fan joined: anything up to it was replayed, so its paint time is not live. */
+  joinedAt?: number;
 }
 
 export const SLOW_CONSUMER_BYTES = 1024 * 1024;
@@ -51,7 +53,7 @@ export class Hub {
   private readonly sessions = new Map<Client, Session>();
   private readonly now: () => number;
   private readonly startedAt: number;
-  private pingedAt = -1;
+  private pingedAt: number | undefined;
   private ballsPublished = 0;
   private slowConsumersClosed = 0;
   readonly latency = { tick: new Histogram(), network: new Histogram(), paint: new Histogram() };
@@ -110,7 +112,7 @@ export class Hub {
         cursor = oldest;
       }
     }
-    const session: Session = { client, matchId: query.matchId, cursor };
+    const session: Session = { client, matchId: query.matchId, cursor, joinedAt: head };
     this.sessions.set(client, session);
     this.pump(session, feed);
   }
@@ -134,7 +136,9 @@ export class Hub {
     } else if (message.type === 'ack') {
       const head = this.feeds.get(session.matchId)?.head;
       if (head === undefined || message.seq > head || message.seq % LIMITS.ackEvery !== 0) return;
-      if (message.seq <= (session.acked ?? -1)) return;
+      // Only a ball just bowled: otherwise one socket could report thousands of old ones at once.
+      const oldest = Math.max(session.joinedAt ?? head, head - 2 * LIMITS.ackEvery);
+      if (message.seq <= oldest || message.seq <= (session.acked ?? -1)) return;
       session.acked = message.seq;
       this.latency.paint.record(message.paintMs);
     }

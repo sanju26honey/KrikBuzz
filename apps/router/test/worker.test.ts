@@ -74,8 +74,10 @@ describe('routes', () => {
     expect(await createRouter(fetcher, () => 0, 20)(socket(), env)).toBe(switching);
   });
 
-  it('says so when neither hub is reachable', async () => {
+  it('says so when neither hub, or the API, is reachable', async () => {
     const { fetcher } = recorder(() => Promise.reject(new Error('down')));
-    expect((await createRouter(fetcher)(socket(), env)).status).toBe(503);
+    const router = createRouter(fetcher);
+    expect((await router(socket(), env)).status).toBe(503);
+    expect((await router(new Request('http://edge/api/matches'), env)).status).toBe(502);
   });
 });

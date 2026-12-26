@@ -1,23 +1,23 @@
 /** The stand-in passes API requests through whole: push routes and a recording of up to 1 MB included. */
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type LocalRouter, startLocalRouter } from '../src/local.js';
 
 const EDGE_KEY = 'edge-key-of-sixteen-chars';
 
-const api = createServer((request, response) => {
+const api = createServer((incoming, response) => {
   const chunks: Buffer[] = [];
-  request.on('data', (chunk: Buffer) => chunks.push(chunk));
-  request.on('end', () => {
+  incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+  incoming.on('end', () => {
     response.writeHead(201, { 'content-type': 'application/json' });
     response.end(
       JSON.stringify({
-        method: request.method,
-        url: request.url,
-        type: request.headers['content-type'] ?? null,
-        key: request.headers['x-edge-key'],
-        ip: request.headers['x-client-ip'],
+        method: incoming.method,
+        url: incoming.url,
+        type: incoming.headers['content-type'] ?? null,
+        key: incoming.headers['x-edge-key'],
+        ip: incoming.headers['x-client-ip'],
         bytes: Buffer.concat(chunks).length,
       }),
     );
@@ -64,13 +64,17 @@ describe('local router', () => {
     expect(body.ip).toContain('1');
   });
 
-  it('closes a socket when neither hub is there', async () => {
-    const socket = new WebSocket(`ws://${base}/ws?matchId=demo`);
-    await new Promise<void>((resolve) => {
-      socket.onclose = () => {
-        resolve();
-      };
+  it('refuses a socket with 503 when neither hub is there', async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const asked = request(`http://${base}/ws?matchId=demo`, {
+        headers: { connection: 'upgrade', upgrade: 'websocket' },
+      });
+      asked.on('response', (response) => {
+        resolve(response.statusCode);
+      });
+      asked.on('error', reject);
+      asked.end();
     });
-    expect(socket.readyState).toBe(WebSocket.CLOSED);
+    expect(status).toBe(503);
   });
 });

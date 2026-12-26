@@ -77,12 +77,15 @@ export function openSocket(options: SocketOptions): () => void {
     const next = create(`${base}/ws?matchId=${options.matchId}${query}`);
     socket = next;
     alive();
-    next.onopen = () => {
-      attempts = 0;
-      options.onStatus('live');
-    };
+    // Not on `open`: a hub over its per-address cap accepts and then closes, and that must still back off.
+    let heard = false;
     next.onmessage = (event: MessageEvent<string>) => {
       alive();
+      if (!heard) {
+        heard = true;
+        attempts = 0;
+        options.onStatus('live');
+      }
       let json: unknown;
       try {
         json = JSON.parse(event.data);

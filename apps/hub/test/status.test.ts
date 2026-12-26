@@ -1,4 +1,4 @@
-import { HubStatus, LIMITS } from '@krikbuzz/contracts';
+import { HubStatus } from '@krikbuzz/contracts';
 import { defaultMatches } from '@krikbuzz/engine';
 import { describe, expect, it } from 'vitest';
 import { type Client, Hub } from '../src/index.js';
@@ -39,9 +39,10 @@ describe('hub figures', () => {
     expect(status.latency.tick).toEqual({ count: 1, p50: 7, p99: 7 });
   });
 
-  it('takes one round trip per ping and one paint time per sampled ball', () => {
+  it('takes one round trip per ping and one paint time per sampled live ball', () => {
     const t = setup();
     const client = fan();
+    // Joins at ball 100.
     t.hub.open(client, { matchId: 'demo' });
     const pong = (ts: number) => {
       t.hub.message(client, JSON.stringify({ type: 'pong', ts }));
@@ -49,17 +50,23 @@ describe('hub figures', () => {
     const ack = (seq: number, paintMs: number) => {
       t.hub.message(client, JSON.stringify({ type: 'ack', seq, paintMs }));
     };
+    pong(-1);
+    t.at(120_000);
+    t.hub.tick();
     t.hub.ping();
-    t.at(100_008);
+    t.at(120_008);
     pong(5);
-    pong(100_000);
-    pong(100_000);
+    pong(120_000);
+    pong(120_000);
     expect(t.hub.status().latency.network).toEqual({ count: 1, p50: 4, p99: 4 });
 
-    ack(99, 3);
-    ack(LIMITS.ackEvery * 100, 3);
-    ack(100, 6);
-    ack(100, 6);
+    // Not a sampled ball, not bowled yet, and bowled before the fan joined.
+    ack(119, 3);
+    ack(140, 3);
+    ack(100, 3);
+    expect(t.hub.status().latency.paint.count).toBe(0);
+    ack(120, 6);
+    ack(120, 6);
     expect(t.hub.status().latency.paint).toEqual({ count: 1, p50: 6, p99: 6 });
   });
 

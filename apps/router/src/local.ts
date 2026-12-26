@@ -46,6 +46,11 @@ function join(request: IncomingMessage, client: Duplex, head: Buffer, urls: stri
   upstream.on('response', next);
   upstream.on('upgrade', (response, hub, first) => {
     settled = true;
+    // The client may have left while the hub was still answering.
+    if (client.destroyed) {
+      hub.destroy();
+      return;
+    }
     upstream.setTimeout(0);
     hub.setTimeout(0);
     const lines = [`HTTP/1.1 101 ${response.statusMessage ?? 'Switching Protocols'}`];

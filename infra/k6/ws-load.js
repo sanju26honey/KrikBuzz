@@ -18,6 +18,8 @@ const holdSeconds = Number(__ENV.HOLD_SECONDS || 60);
 
 const delivery = new Trend('ball_delivery', true);
 const received = new Counter('balls_received');
+// Balls bowled after joining: the replay on joining would arrive even if live delivery were broken.
+const live = new Counter('live_balls');
 const gaps = new Counter('seq_gaps');
 const failed = new Rate('failed_connections');
 
@@ -35,7 +37,8 @@ export const options = {
   thresholds: {
     failed_connections: ['rate<0.01'],
     seq_gaps: ['count==0'],
-    balls_received: ['count>0'],
+    // At least half of what a 2.5 s match bowls while every socket is held.
+    live_balls: [`count>${Math.floor((sockets * holdSeconds) / 2.5 / 2)}`],
   },
 };
 
@@ -81,7 +84,10 @@ function open() {
     last = message.seq;
     received.add(1);
     // The recent balls sent on joining were stamped long ago; only those bowled since are timed.
-    if (message.seq > joinedAt) delivery.add(now - message.hubTs);
+    if (message.seq > joinedAt) {
+      live.add(1);
+      delivery.add(now - message.hubTs);
+    }
   };
   socket.onclose = () => {
     // A socket the server ends before we do counts as failed, as does one that never opened.

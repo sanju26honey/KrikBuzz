@@ -28,13 +28,17 @@ export function createRouter(
     if (!found.socket) {
       const [url] = found.urls as [string];
       const body = request.body;
-      return fetcher(url, {
-        method: request.method,
-        headers,
-        redirect: 'manual',
-        // `duplex` is what lets a body be streamed through.
-        ...(body === null ? {} : { body, duplex: 'half' }),
-      });
+      try {
+        return await fetcher(url, {
+          method: request.method,
+          headers,
+          redirect: 'manual',
+          // `duplex` is what lets a body be streamed through.
+          ...(body === null ? {} : { body, duplex: 'half' }),
+        });
+      } catch {
+        return refusal(502, 'internal', 'the service is not reachable');
+      }
     }
 
     if (!upgrade) return refusal(426, 'bad_request', 'this is a WebSocket address');

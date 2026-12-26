@@ -112,8 +112,8 @@ describe.skipIf(!server)('two hub processes', () => {
     expect(await (await fetch(`http://127.0.0.1:${port}/health`)).json()).toEqual({ status: 'ok' });
   });
 
-  // Needs Redis: a service container in CI, or the devbox when its URL is exported.
-  it.skipIf(!process.env['REDIS_URL'])(
+  // CI's throwaway Redis only: it overwrites the stored overrides, which elsewhere may be in use.
+  it.skipIf(!process.env['CI'] || !process.env['REDIS_URL'])(
     'stay identical through an admin override',
     async () => {
       const [demo] = defaultMatches({ epochMs: EPOCH, intervalMs: INTERVAL });
