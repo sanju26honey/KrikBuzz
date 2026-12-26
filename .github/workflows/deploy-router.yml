@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
+          # package.json names pnpm, which this job neither installs nor needs.
+          package-manager-cache: false
       - run: npx --yes wrangler@4 deploy
       - name: Give the Worker the services' edge key
         env:
