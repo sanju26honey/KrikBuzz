@@ -15,7 +15,7 @@ const URL = '/api/matches/demo/chat';
 async function setup() {
   let now = 1_000_000;
   const clock = () => now;
-  const store = createMemoryStore();
+  const store = createMemoryStore(clock);
   const auth = new Auth({ store, jwtSecret: 'x'.repeat(32) });
   const matches = new MatchService({ matches: defaultMatches({ epochMs: 0 }), store, now: clock });
   await matches.load();
@@ -83,6 +83,15 @@ describe('chat', () => {
     expect(message).toMatchObject({ matchId: 'demo', name: 'asha', text: 'SIXXX 🔥' });
     expect(t.events).toEqual([{ type: 'chat', message }]);
     expect((await t.history()).messages).toEqual([message]);
+  });
+
+  it('says which ball was in play, and keeps saying it in the next replay', async () => {
+    const t = await setup();
+    await t.say(await t.fan('asha'), 'what a shot');
+    const [first] = (await t.history()).messages;
+    expect(first?.at).toMatchObject({ editionId: expect.stringContaining('demo:') as string, innings: 2 });
+    t.wait(3_600_000);
+    expect((await t.history()).messages[0]?.at).toEqual(first?.at);
   });
 
   it('refuses empty, oversized and filtered text', async () => {

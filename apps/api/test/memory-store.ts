@@ -10,7 +10,7 @@ import type {
   UserRecord,
 } from '../src/store.js';
 
-export function createMemoryStore(): Store {
+export function createMemoryStore(now: () => number = Date.now): Store {
   const users = new Map<string, UserRecord>();
   const timelines = new Map<string, TimelineEntry[]>();
   let nextId = 1;
@@ -94,7 +94,7 @@ export function createMemoryStore(): Store {
     },
     saveChat: (chat) => {
       const name = [...users.values()].find((u) => u.id === chat.userId)?.name ?? '';
-      const record = { ...chat, id: String(nextId++), name, createdAt: new Date(), retracted: false };
+      const record = { ...chat, id: String(nextId++), name, createdAt: new Date(now()), retracted: false };
       chats.push(record);
       return Promise.resolve(record);
     },

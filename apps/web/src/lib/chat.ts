@@ -42,3 +42,16 @@ export function latestPage(
 export function olderPage({ messages, retracted }: ChatState, page: ChatMessage[]): ChatState {
   return tidy([...page, ...messages], retracted);
 }
+
+const editionNumber = (id: string) => Number(id.slice(id.lastIndexOf(':') + 1));
+
+/** "8.1", counted as the ball feed counts it. */
+export const overBall = ({ over, ball }: NonNullable<ChatMessage['at']>): string => `${over - 1}.${ball}`;
+
+/** The heading a message sits under; it changes with the innings, and with each replay of the match. */
+export function chatSection(at: ChatMessage['at'], currentEdition: string | undefined): string | undefined {
+  if (!at) return undefined;
+  const back = currentEdition ? editionNumber(currentEdition) - editionNumber(at.editionId) : 0;
+  const match = back <= 0 ? 'This match' : back === 1 ? 'Last match' : `${back} matches ago`;
+  return `${match}, ${at.innings === 1 ? '1st' : '2nd'} innings`;
+}

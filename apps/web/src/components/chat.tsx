@@ -2,9 +2,10 @@
 
 import type { ChatMessage } from '@krikbuzz/contracts';
 import { FlagIcon } from '@phosphor-icons/react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ApiFailure, fetchChat, reportChat, sendChat } from '@/lib/api';
+import { chatSection, overBall } from '@/lib/chat';
 import { loadChat, saveChat } from '@/lib/db';
 import type { createLiveMatch, LiveState } from '@/lib/live-match';
 import { setSession, useSession } from '@/lib/session';
@@ -36,6 +37,10 @@ function Messages({
 }) {
   const session = useSession();
   const { messages } = state.chat;
+  const edition = state.snapshot?.editionId;
+  const latest = state.balls.at(-1);
+  // The snapshot is from the last connection; balls carry on into the next replay.
+  const current = latest && latest.seq > (state.snapshot?.seq ?? -1) ? latest.editionId : edition;
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** At the newest message, so new ones should scroll into view. */
@@ -87,28 +92,50 @@ function Messages({
         <p className="text-muted-foreground py-8 text-center">No messages yet. Say something.</p>
       )}
       <ul ref={list}>
-        {messages.map((m) => (
-          <li key={m.id} className="flex items-start gap-1 border-b py-1.5 last:border-b-0">
-            <p className="min-w-0 flex-1 py-1 break-words">
-              <b className={m.userId === session?.user.id ? 'text-primary' : ''}>{m.name}</b> {m.text}
-            </p>
-            {session && m.userId !== session.user.id && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="text-muted-foreground size-11 shrink-0"
-                aria-label={`Report message from ${m.name}: ${m.text}`}
-                disabled={state.connection === 'offline'}
-                title="Report"
-                onClick={() => {
-                  onReport(m);
-                }}
-              >
-                <FlagIcon className="size-4" />
-              </Button>
-            )}
-          </li>
-        ))}
+        {messages.map((m, i) => {
+          const section = chatSection(m.at, current);
+          const starts = section !== undefined && section !== chatSection(messages[i - 1]?.at, current);
+          return (
+            <Fragment key={m.id}>
+              {starts && (
+                <li className="flex items-center gap-2 py-2 text-xs font-bold">
+                  <span aria-hidden className="bg-input h-px flex-1" />
+                  {section}
+                  <span aria-hidden className="bg-input h-px flex-1" />
+                </li>
+              )}
+              <li className="flex items-start gap-1 border-b py-1.5 last:border-b-0">
+                <div className="min-w-0 flex-1 py-1">
+                  <p className="flex flex-wrap items-baseline gap-x-2">
+                    <b className={m.userId === session?.user.id ? 'text-primary' : ''}>{m.name}</b>
+                    <span className="text-muted-foreground text-xs">
+                      <time dateTime={new Date(m.ts).toISOString()}>
+                        {new Date(m.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                      </time>
+                      {m.at && ` · over ${overBall(m.at)}`}
+                    </span>
+                  </p>
+                  <p className="break-words">{m.text}</p>
+                </div>
+                {session && m.userId !== session.user.id && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="text-muted-foreground size-11 shrink-0"
+                    aria-label={`Report message from ${m.name}: ${m.text}`}
+                    disabled={state.connection === 'offline'}
+                    title="Report"
+                    onClick={() => {
+                      onReport(m);
+                    }}
+                  >
+                    <FlagIcon className="size-4" />
+                  </Button>
+                )}
+              </li>
+            </Fragment>
+          );
+        })}
       </ul>
     </div>
   );
