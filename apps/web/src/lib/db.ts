@@ -3,7 +3,7 @@
  * and nothing for matches unopened for 7 days. Every call is best effort: a full or blocked store must
  * never break the live page.
  */
-import type { Ball, LeaderboardResponse, MatchSummary } from '@krikbuzz/contracts';
+import type { Ball, ChatMessage, LeaderboardResponse, MatchSummary } from '@krikbuzz/contracts';
 import Dexie, { type Table } from 'dexie';
 
 export const MAX_BALLS = 3000;
@@ -21,7 +21,10 @@ export interface MatchRecord {
 class KrikBuzzDb extends Dexie {
   balls!: Table<Ball, [string, number]>;
   matches!: Table<MatchRecord, string>;
-  lists!: Table<{ key: string; matches?: MatchSummary[]; board?: LeaderboardResponse }, string>;
+  lists!: Table<
+    { key: string; matches?: MatchSummary[]; board?: LeaderboardResponse; chat?: ChatMessage[] },
+    string
+  >;
 
   constructor() {
     super('krikbuzz');
@@ -108,4 +111,14 @@ export function loadLeaderboard(
   scope: LeaderboardResponse['scope'],
 ): Promise<LeaderboardResponse | undefined> {
   return attempt(async (d) => (await d.lists.get(`board:${matchId}:${scope}`))?.board, undefined);
+}
+
+export function saveChat(matchId: string, chat: ChatMessage[]): Promise<void> {
+  return attempt(async (d) => {
+    await d.lists.put({ key: `chat:${matchId}`, chat });
+  }, undefined);
+}
+
+export function loadChat(matchId: string): Promise<ChatMessage[]> {
+  return attempt(async (d) => (await d.lists.get(`chat:${matchId}`))?.chat ?? [], []);
 }

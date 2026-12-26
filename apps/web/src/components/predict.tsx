@@ -16,6 +16,7 @@ import { loadLeaderboard, saveLeaderboard } from '@/lib/db';
 import type { LiveState } from '@/lib/live-match';
 import { lockSeconds, type OverChoice, openOvers, overKey } from '@/lib/predict';
 import { setSession, useSession } from '@/lib/session';
+import { useWhileVisible } from '@/lib/use-while-visible';
 import { SignIn } from './sign-in';
 
 /** Every match ticks at this pace unless an admin changes it; the countdown is only a guide. */
@@ -253,26 +254,6 @@ function Leaderboard({ matchId, refresh }: { matchId: string; refresh?: string }
       )}
     </section>
   );
-}
-
-/** `value` as of the last time the node was on screen, so a hidden tab asks the API for nothing. */
-function useWhileVisible(value: string) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [seen, setSeen] = useState<string>();
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      setVisible(entry?.isIntersecting === true);
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-  if (visible && seen !== value) setSeen(value);
-  return [ref, seen] as const;
 }
 
 export function Predict({ state }: { state: LiveState }) {

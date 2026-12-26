@@ -3,6 +3,7 @@ import { createDb, runMigrations } from '@krikbuzz/db';
 import { defaultMatches } from '@krikbuzz/engine';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
+import { ChatService } from './chat-service.js';
 import { createDbStore } from './db-store.js';
 import { loadEnv } from './env.js';
 import { MatchService } from './match-service.js';
@@ -36,17 +37,21 @@ const predictions = new PredictionService({
   publish: publisher?.send,
 });
 await predictions.load();
+const chat = new ChatService({ matches, store, publish: publisher?.send });
 // Due overs are settled within a second; an idle tick costs no database call.
 const settling = setInterval(() => {
   void predictions.tick().catch((error: unknown) => {
     console.error('could not settle predictions', error);
   });
+  // Slow mode also has to switch off when nobody is writing.
+  void chat.tick();
 }, 1000);
 
 const app = await buildApp({
   auth,
   matches,
   predictions,
+  chat,
   webOrigin: env.WEB_ORIGIN,
   edgeKey: env.EDGE_KEY,
   logger: true,

@@ -2,6 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import {
   BallsQuery,
+  ChatHistoryQuery,
+  ChatRequest,
   type ErrorCode,
   type ErrorResponse,
   LeaderboardQuery,
@@ -14,6 +16,7 @@ import {
 import Fastify, { type FastifyError, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Auth } from './auth.js';
+import type { ChatService } from './chat-service.js';
 import { ApiError } from './errors.js';
 import type { MatchService } from './match-service.js';
 import type { PredictionService } from './prediction-service.js';
@@ -22,11 +25,13 @@ import { RateLimiter } from './rate-limit.js';
 const HOUR_MS = 60 * 60 * 1000;
 const SIGNUPS_PER_HOUR = 5;
 const PICKS_PER_MINUTE = 30;
+const REPORTS_PER_MINUTE = 5;
 
 export interface AppOptions {
   auth: Auth;
   matches: MatchService;
   predictions: PredictionService;
+  chat: ChatService;
   webOrigin?: string | undefined;
   edgeKey?: string | undefined;
   logger?: boolean;
@@ -34,6 +39,7 @@ export interface AppOptions {
 }
 
 const Params = z.object({ id: MatchId });
+const MessageParams = Params.extend({ messageId: z.string().regex(/^[1-9][0-9]{0,14}$/) });
 
 function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
   const result = schema.safeParse(value);
@@ -47,11 +53,13 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 export async function buildApp(options: AppOptions) {
-  const { auth, matches, predictions, edgeKey } = options;
+  const { auth, matches, predictions, chat, edgeKey } = options;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
   const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
 
   const picks = new RateLimiter(PICKS_PER_MINUTE, 60_000, options.now);
+
+  const reports = new RateLimiter(REPORTS_PER_MINUTE, 60_000, options.now);
 
   if (options.webOrigin !== undefined) await app.register(cors, { origin: options.webOrigin });
 
@@ -118,6 +126,26 @@ export async function buildApp(options: AppOptions) {
     // Settling looks the match up, so an unknown one is a 404.
     matches.engine(id);
     return predictions.leaderboard(id, parse(LeaderboardQuery, request.query).scope);
+  });
+
+  app.get('/api/matches/:id/chat', (request) => {
+    const { id } = parse(Params, request.params);
+    return chat.history(id, parse(ChatHistoryQuery, request.query).before);
+  });
+  app.post('/api/matches/:id/chat', async (request) => {
+    const user = await auth.verify(request.headers.authorization);
+    const { id } = parse(Params, request.params);
+    const { text } = parse(ChatRequest, request.body);
+    return { message: await chat.post(id, user, text) };
+  });
+  app.post('/api/matches/:id/chat/:messageId/report', async (request) => {
+    const user = await auth.verify(request.headers.authorization);
+    const { id, messageId } = parse(MessageParams, request.params);
+    if (!reports.take(user.sub)) {
+      throw new ApiError('rate_limited', 'too many reports, try again in a minute');
+    }
+    await chat.report(id, messageId, user.sub);
+    return { ok: true };
   });
 
   app.post('/api/matches/:id/simulate', async (request) => {

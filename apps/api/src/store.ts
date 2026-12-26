@@ -40,6 +40,19 @@ export interface Standing {
   correct: number;
 }
 
+export interface NewChat {
+  userId: string;
+  matchId: string;
+  text: string;
+}
+
+export interface ChatRecord extends NewChat {
+  id: string;
+  name: string;
+  createdAt: Date;
+  retracted: boolean;
+}
+
 /** Everything the API keeps in the database. */
 export interface Store {
   findUserByEmail(email: string): Promise<UserRecord | undefined>;
@@ -66,4 +79,12 @@ export interface Store {
   settleOver(over: OverKey, winner: PredictionBucket | null, settledAt: Date): Promise<number>;
   /** Most points first, then whoever reached that score first. Void picks do not count. */
   standings(matchId: string, filter: LeaderboardFilter, limit: number): Promise<Standing[]>;
+  saveChat(chat: NewChat): Promise<{ id: string; createdAt: Date }>;
+  /** Up to `limit` visible messages older than `before`, newest first. */
+  chatPage(matchId: string, limit: number, before?: string): Promise<ChatRecord[]>;
+  findChat(id: string): Promise<ChatRecord | undefined>;
+  /** A second report by the same fan is ignored. */
+  addReport(messageId: string, userId: string): Promise<void>;
+  /** false if it was already retracted. */
+  retractChat(id: string): Promise<boolean>;
 }

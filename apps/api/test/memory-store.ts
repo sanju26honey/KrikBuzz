@@ -1,5 +1,12 @@
 import type { TimelineEntry } from '@krikbuzz/contracts';
-import type { NewPrediction, OverKey, PredictionRecord, Store, UserRecord } from '../src/store.js';
+import type {
+  ChatRecord,
+  NewPrediction,
+  OverKey,
+  PredictionRecord,
+  Store,
+  UserRecord,
+} from '../src/store.js';
 
 export function createMemoryStore(): Store {
   const users = new Map<string, UserRecord>();
@@ -8,6 +15,7 @@ export function createMemoryStore(): Store {
   const picks: (NewPrediction & PredictionRecord)[] = [];
   const sameOver = (a: OverKey, b: OverKey) =>
     a.editionId === b.editionId && a.innings === b.innings && a.over === b.over;
+  const chats: ChatRecord[] = [];
   const key = (matchId: string, epochId: number) => `${matchId}:${epochId}`;
   return {
     findUserByEmail: (email) => Promise.resolve(users.get(email)),
@@ -78,6 +86,27 @@ export function createMemoryStore(): Store {
       });
       rows.sort((a, b) => b.points - a.points || a.reachedAt - b.reachedAt || a.name.localeCompare(b.name));
       return Promise.resolve(rows.slice(0, limit).map(({ reachedAt: _, ...row }) => row));
+    },
+    saveChat: (chat) => {
+      const name = [...users.values()].find((u) => u.id === chat.userId)?.name ?? '';
+      const record = { ...chat, id: String(nextId++), name, createdAt: new Date(), retracted: false };
+      chats.push(record);
+      return Promise.resolve(record);
+    },
+    chatPage: (matchId, limit, before) =>
+      Promise.resolve(
+        chats
+          .filter((c) => c.matchId === matchId && !c.retracted)
+          .filter((c) => before === undefined || Number(c.id) < Number(before))
+          .reverse()
+          .slice(0, limit),
+      ),
+    findChat: (id) => Promise.resolve(chats.find((c) => c.id === id)),
+    addReport: () => Promise.resolve(),
+    retractChat: (id) => {
+      const chat = chats.find((c) => c.id === id && !c.retracted);
+      if (chat) chat.retracted = true;
+      return Promise.resolve(chat !== undefined);
     },
   };
 }

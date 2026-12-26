@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import type { Ball } from '@krikbuzz/contracts';
 import { defaultMatches, MatchEngine } from '@krikbuzz/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { emptyChat } from '../src/lib/chat';
 import { loadMatch, MAX_BALLS, saveMatch, wipeMatch } from '../src/lib/db';
 import { createLiveMatch, mergeBalls } from '../src/lib/live-match';
 import { openSocket, type SocketOptions } from '../src/lib/socket';
@@ -120,6 +121,9 @@ describe('figures with balls missing', () => {
     historyFailed: false,
     crowd: {},
     results: 0,
+    chat: emptyChat,
+    slowSeconds: 0,
+    connects: 0,
   });
 
   it('are withheld for a gap in the innings or a missing start', () => {

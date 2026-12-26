@@ -13,6 +13,7 @@ import { defaultMatches, MatchEngine } from '@krikbuzz/engine';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { Auth } from '../src/auth.js';
+import { ChatService } from '../src/chat-service.js';
 import { MatchService } from '../src/match-service.js';
 import { PredictionService } from '../src/prediction-service.js';
 import { createMemoryStore } from './memory-store.js';
@@ -61,7 +62,16 @@ async function setup() {
       now: clock,
     });
     await predictions.load();
-    return { predictions, app: await buildApp({ auth, matches, predictions, now: clock }) };
+    return {
+      predictions,
+      app: await buildApp({
+        auth,
+        matches,
+        predictions,
+        chat: new ChatService({ matches, store, now: clock }),
+        now: clock,
+      }),
+    };
   };
   let { app, predictions } = await start();
 
