@@ -1,6 +1,6 @@
 import { TimelineEntry } from '@krikbuzz/contracts';
-import { type Db, matches, predictions, timeline, users } from '@krikbuzz/db';
-import { and, asc, eq, gte, isNull, sql } from 'drizzle-orm';
+import { chatMessages, chatReports, type Db, matches, predictions, timeline, users } from '@krikbuzz/db';
+import { and, asc, desc, eq, gte, isNull, lt, type SQL, sql } from 'drizzle-orm';
 import type { OverKey, Store } from './store.js';
 
 const POINTS = 10;
@@ -9,6 +9,29 @@ const sameOver = ({ editionId, innings, over }: OverKey) =>
   and(eq(predictions.editionId, editionId), eq(predictions.innings, innings), eq(predictions.over, over));
 
 export function createDbStore(db: Db): Store {
+  const chats = async (where: SQL | undefined, limit: number) => {
+    const rows = await db
+      .select({
+        id: chatMessages.id,
+        matchId: chatMessages.matchId,
+        userId: chatMessages.userId,
+        name: users.name,
+        text: chatMessages.text,
+        createdAt: chatMessages.createdAt,
+        status: chatMessages.status,
+      })
+      .from(chatMessages)
+      .innerJoin(users, eq(users.id, chatMessages.userId))
+      .where(where)
+      .orderBy(desc(chatMessages.id))
+      .limit(limit);
+    return rows.map(({ id, status, ...row }) => ({
+      ...row,
+      id: String(id),
+      retracted: status === 'retracted',
+    }));
+  };
+
   return {
     async findUserByEmail(email) {
       const [row] = await db.select().from(users).where(eq(users.email, email)).limit(1);
@@ -129,6 +152,41 @@ export function createDbStore(db: Db): Store {
         .groupBy(predictions.userId, users.name)
         .orderBy(sql`${points} desc`, sql`${reachedAt} asc nulls last`, asc(users.name))
         .limit(limit);
+    },
+    async saveChat(chat) {
+      const [row] = await db
+        .insert(chatMessages)
+        .values(chat)
+        .returning({ id: chatMessages.id, createdAt: chatMessages.createdAt });
+      if (!row) throw new Error('chat insert returned no row');
+      return { id: String(row.id), createdAt: row.createdAt };
+    },
+    chatPage: (matchId, limit, before) =>
+      chats(
+        and(
+          eq(chatMessages.matchId, matchId),
+          eq(chatMessages.status, 'visible'),
+          before === undefined ? undefined : lt(chatMessages.id, Number(before)),
+        ),
+        limit,
+      ),
+    async findChat(id) {
+      const [row] = await chats(eq(chatMessages.id, Number(id)), 1);
+      return row;
+    },
+    async addReport(messageId, userId) {
+      await db
+        .insert(chatReports)
+        .values({ messageId: Number(messageId), userId })
+        .onConflictDoNothing();
+    },
+    async retractChat(id) {
+      const rows = await db
+        .update(chatMessages)
+        .set({ status: 'retracted' })
+        .where(and(eq(chatMessages.id, Number(id)), eq(chatMessages.status, 'visible')))
+        .returning({ id: chatMessages.id });
+      return rows.length > 0;
     },
   };
 }

@@ -4,6 +4,7 @@ import type { Ball } from '@krikbuzz/contracts';
 import {
   ArrowLeftIcon,
   BaseballIcon,
+  ChatCircleIcon,
   ListNumbersIcon,
   TargetIcon,
   WifiSlashIcon,
@@ -18,6 +19,7 @@ import { evictStale } from '@/lib/db';
 import { ballEvent, oversText } from '@/lib/innings';
 import { createLiveMatch, type LiveState } from '@/lib/live-match';
 import { viewOf, type MatchView } from '@/lib/view';
+import { Chat } from './chat';
 import { Feed } from './feed';
 import { Predict } from './predict';
 import { CompactScore, Scoreboard } from './scoreboard';
@@ -28,6 +30,7 @@ const TABS = [
   { value: 'live', label: 'Live', Icon: BaseballIcon },
   { value: 'scorecard', label: 'Scorecard', Icon: ListNumbersIcon },
   { value: 'predict', label: 'Predict', Icon: TargetIcon },
+  { value: 'chat', label: 'Chat', Icon: ChatCircleIcon },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
@@ -40,7 +43,7 @@ function useLiveMatch(matchId: string) {
     match.start();
     return match.stop;
   }, [match]);
-  return { state: useStore(match.store), retry: match.retry };
+  return { state: useStore(match.store), retry: match.retry, chat: match.chat };
 }
 
 /** Speaks wickets, boundaries and over totals; every ball only if asked, as one lands every 2.5 s. */
@@ -95,7 +98,7 @@ function StatusNote({ view }: { view: MatchView }) {
 }
 
 export function MatchScreen({ matchId }: { matchId: string }) {
-  const { state, retry } = useLiveMatch(matchId);
+  const { state, retry, chat } = useLiveMatch(matchId);
   const view = useMemo(() => viewOf(state), [state]);
   const [tab, setTab] = useState<Tab>('live');
   const [compact, setCompact] = useState(false);
@@ -189,7 +192,7 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                 )}
                 <Announcer ball={view.feed[0]} />
                 <div
-                  className="lg:grid lg:grid-cols-3 lg:items-start lg:gap-6"
+                  className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6"
                   onTouchStart={onTouchStart}
                   onTouchEnd={onTouchEnd}
                 >
@@ -201,6 +204,9 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                   </TabsContent>
                   <TabsContent forceMount value="predict" className={panel}>
                     <Predict state={state} />
+                  </TabsContent>
+                  <TabsContent forceMount value="chat" className={panel}>
+                    <Chat state={state} actions={chat} />
                   </TabsContent>
                 </div>
               </>
@@ -219,7 +225,7 @@ export function MatchScreen({ matchId }: { matchId: string }) {
         aria-label="Match sections"
         className="bg-card fixed inset-x-0 bottom-0 z-30 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
-        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-3 gap-2 bg-transparent p-2">
+        <TabsList className="mx-auto grid h-auto! w-full max-w-2xl grid-cols-4 gap-2 bg-transparent p-2">
           {TABS.map(({ value, label, Icon }) => (
             <TabsTrigger
               key={value}

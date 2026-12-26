@@ -153,6 +153,29 @@ export type ChatMessage = z.infer<typeof ChatMessage>;
 export const ChatResponse = z.object({ message: ChatMessage });
 export type ChatResponse = z.infer<typeof ChatResponse>;
 
+/** `GET /api/matches/:id/chat[?before=<id>]` — a page of messages, ending just before `before`. */
+export const ChatHistoryQuery = z.object({
+  before: z
+    .string()
+    .regex(/^[1-9][0-9]{0,14}$/)
+    .optional(),
+});
+export type ChatHistoryQuery = z.infer<typeof ChatHistoryQuery>;
+
+export const ChatHistoryResponse = z.object({
+  /** Oldest first; retracted messages are left out. */
+  messages: z.array(ChatMessage),
+  /** Set when there are older messages to page back to. */
+  more: z.boolean(),
+  /** The wait between two messages of one fan; 0 when slow mode is off. */
+  slowSeconds: z.number().int().min(0).max(60),
+});
+export type ChatHistoryResponse = z.infer<typeof ChatHistoryResponse>;
+
+/** `POST /api/matches/:id/chat/:messageId/report` */
+export const ReportResponse = z.object({ ok: z.literal(true) });
+export type ReportResponse = z.infer<typeof ReportResponse>;
+
 // ---- ask ----------------------------------------------------------------------------------------
 
 export const AskRequest = z.object({ question: z.string().trim().min(1).max(LIMITS.askQuestion) });

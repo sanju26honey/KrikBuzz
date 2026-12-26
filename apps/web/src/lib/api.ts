@@ -2,6 +2,8 @@ import {
   AuthResponse,
   type Ball,
   BallsResponse,
+  ChatHistoryResponse,
+  ChatResponse,
   ErrorResponse,
   LeaderboardResponse,
   type LeaderboardScope,
@@ -11,6 +13,7 @@ import {
   MyPredictionsResponse,
   type PredictionRequest,
   PredictionResponse,
+  ReportResponse,
   type SignupRequest,
 } from '@krikbuzz/contracts';
 
@@ -74,4 +77,18 @@ export async function fetchMyPredictions(matchId: string, token: string): Promis
 
 export async function fetchLeaderboard(matchId: string, scope: LeaderboardScope) {
   return LeaderboardResponse.parse(await get(`/api/matches/${matchId}/leaderboard?scope=${scope}`));
+}
+
+export async function fetchChat(matchId: string, before?: string): Promise<ChatHistoryResponse> {
+  const query = before === undefined ? '' : `?before=${before}`;
+  return ChatHistoryResponse.parse(await get(`/api/matches/${matchId}/chat${query}`));
+}
+
+export async function sendChat(matchId: string, token: string, text: string) {
+  return ChatResponse.parse(await call(`/api/matches/${matchId}/chat`, { token, body: { text } })).message;
+}
+
+export async function reportChat(matchId: string, token: string, messageId: string): Promise<void> {
+  const path = `/api/matches/${matchId}/chat/${messageId}/report`;
+  ReportResponse.parse(await call(path, { token, body: {} }));
 }

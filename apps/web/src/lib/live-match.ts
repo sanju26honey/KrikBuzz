@@ -1,6 +1,8 @@
 /** One open match: the on-device copy first, then the socket, with REST filling history and gaps. */
 import type {
   Ball,
+  ChatHistoryResponse,
+  ChatMessage,
   MatchState,
   MatchSummary,
   PredictionBucket,
@@ -9,6 +11,7 @@ import type {
 } from '@krikbuzz/contracts';
 import { createStore } from 'zustand/vanilla';
 import { fetchBalls, fetchMatches } from './api';
+import { addMessage, type ChatState, emptyChat, latestPage, olderPage, retract } from './chat';
 import { loadMatch, loadMatchList, saveMatch, saveMatchList, wipeMatch } from './db';
 import { overKey } from './predict';
 import { type Connection, openSocket, type SocketOptions } from './socket';
@@ -34,6 +37,11 @@ export interface LiveState {
   crowd: Record<string, Partial<Record<PredictionBucket, number>>>;
   /** Counts settlements announced, so the picks and the board are fetched again. */
   results: number;
+  chat: ChatState;
+  /** The wait between two chat messages; 0 when slow mode is off. */
+  slowSeconds: number;
+  /** Counts hub connections: messages sent while disconnected have to be fetched again. */
+  connects: number;
 }
 
 export function mergeBalls(current: Ball[], incoming: readonly Ball[]): Ball[] {
@@ -66,6 +74,9 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     historyFailed: false,
     crowd: {},
     results: 0,
+    chat: emptyChat,
+    slowSeconds: 0,
+    connects: 0,
   }));
 
   let epochId: number | undefined;
@@ -164,7 +175,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
         // A new seeding restarts `seq`, so the old copy would collide with it.
         if ((epochId !== undefined && epochId !== message.epochId) || head > state.seq + 5) reset();
         epochId = message.epochId;
-        store.setState({ snapshot: state, updatedAt: deps.now() });
+        store.setState((s) => ({ snapshot: state, updatedAt: deps.now(), connects: s.connects + 1 }));
         learnToss(state);
         if (!store.getState().teams) void askTeams();
         void backfill(state.seq - HISTORY);
@@ -191,6 +202,15 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
       // Sent once after the results of a settlement, so one refetch covers them all.
       case 'leaderboard':
         store.setState((s) => ({ results: s.results + 1 }));
+        break;
+      case 'chat':
+        store.setState((s) => ({ chat: addMessage(s.chat, message.message) }));
+        break;
+      case 'chat_retract':
+        store.setState((s) => ({ chat: retract(s.chat, message.id) }));
+        break;
+      case 'slow_mode':
+        store.setState({ slowSeconds: message.seconds });
         break;
       default:
         break;
@@ -223,8 +243,28 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     });
   };
 
+  /** What the Chat section learns over REST. */
+  const chat = {
+    /** What is on screen now; taken before fetching the newest page. */
+    held: (): ReadonlySet<string> => new Set(store.getState().chat.messages.map((m) => m.id)),
+    latest: ({ messages, slowSeconds }: ChatHistoryResponse, heldBefore: ReadonlySet<string>) => {
+      store.setState((s) => ({ chat: latestPage(s.chat, messages, heldBefore), slowSeconds }));
+    },
+    older: (messages: ChatMessage[]) => {
+      store.setState((s) => ({ chat: olderPage(s.chat, messages) }));
+    },
+    /** The on-device copy, shown only until something newer is here. */
+    saved: (messages: ChatMessage[]) => {
+      store.setState((s) => (s.chat.messages.length ? {} : { chat: olderPage(s.chat, messages) }));
+    },
+    sent: (message: ChatMessage) => {
+      store.setState((s) => ({ chat: addMessage(s.chat, message) }));
+    },
+  };
+
   return {
     store,
+    chat,
     start: () => void start(),
     /** Fetches the edition's earlier balls again after a failure. */
     retry: () => {

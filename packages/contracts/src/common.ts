@@ -46,6 +46,7 @@ export type ReactionEmoji = z.infer<typeof ReactionEmoji>;
 
 export const LIMITS = {
   chatText: 280,
+  chatPage: 50,
   askQuestion: 300,
   clientWsMessageBytes: 1024,
   ballsPageMax: 5000,

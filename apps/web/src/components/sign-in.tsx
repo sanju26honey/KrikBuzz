@@ -19,7 +19,8 @@ function Field({ label, ...props }: { label: string } & React.ComponentProps<'in
   );
 }
 
-export function SignIn() {
+/** `purpose` finishes the heading "Join to …". */
+export function SignIn({ purpose = 'predict' }: { purpose?: string }) {
   const [joining, setJoining] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +52,7 @@ export function SignIn() {
       noValidate
       className="bg-card space-y-3 rounded-xl border p-3"
     >
-      <h2 className="text-lg font-bold">{joining ? 'Join to predict' : 'Sign in'}</h2>
+      <h2 className="text-lg font-bold">{joining ? `Join to ${purpose}` : 'Sign in'}</h2>
       {joining && <Field label="Name" name="name" autoComplete="nickname" maxLength={40} />}
       <Field label="Email" name="email" type="email" autoComplete="email" />
       <Field

@@ -24,7 +24,14 @@ export interface EventPublisher extends TimelinePublisher {
 }
 
 /** The messages only the API produces; anything else on the channel is not forwarded. */
-const EVENTS = new Set<ServerMessage['type']>(['prediction_window', 'prediction_result', 'leaderboard']);
+const EVENTS = new Set<ServerMessage['type']>([
+  'prediction_window',
+  'prediction_result',
+  'leaderboard',
+  'chat',
+  'chat_retract',
+  'slow_mode',
+]);
 
 export function createEventPublisher(url: string): EventPublisher {
   const redis = connect(url);

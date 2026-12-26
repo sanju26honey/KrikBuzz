@@ -5,6 +5,7 @@ import { defaultMatches } from '@krikbuzz/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { Auth } from '../src/auth.js';
+import { ChatService } from '../src/chat-service.js';
 import { createDbStore } from '../src/db-store.js';
 import { MatchService } from '../src/match-service.js';
 import { PredictionService } from '../src/prediction-service.js';
@@ -28,7 +29,12 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () =>
     const matches = new MatchService({ matches: configs, store, publisher });
     await matches.load();
     const predictions = new PredictionService({ matches, store, publish: publisher.send });
-    const app = await buildApp({ auth, matches, predictions });
+    const app = await buildApp({
+      auth,
+      matches,
+      predictions,
+      chat: new ChatService({ matches, store, publish: publisher.send }),
+    });
 
     const received: TimelineEntry[][] = [];
     const forwarded: string[] = [];
@@ -91,6 +97,19 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () =>
       points: null,
       voided: true,
     });
+
+    // The chat queries.
+    const said = await store.saveChat({ matchId: 'demo', userId: user!.id, text: `hello ${run}` });
+    const found = { id: said.id, name: 'Fan', text: `hello ${run}`, retracted: false };
+    expect(await store.findChat(said.id)).toMatchObject(found);
+    expect((await store.chatPage('demo', 1))[0]).toMatchObject(found);
+    expect((await store.chatPage('demo', 50, said.id)).map((c) => c.id)).not.toContain(said.id);
+    await store.addReport(said.id, user!.id);
+    await store.addReport(said.id, user!.id);
+    expect(await store.retractChat(said.id)).toBe(true);
+    expect(await store.retractChat(said.id)).toBe(false);
+    expect((await store.findChat(said.id))?.retracted).toBe(true);
+    expect((await store.chatPage('demo', 50)).map((c) => c.id)).not.toContain(said.id);
 
     await publisher.send('demo', { type: 'leaderboard', editionId: key.editionId, entries: [] });
     await vi.waitFor(() => {
