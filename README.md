@@ -12,11 +12,20 @@ Built by Sanju (sanju26.in)
 | `packages/engine`    | Deterministic, clock-driven match simulation                                          |
 | `apps/hub`           | uWebSockets.js `/ws` hub: ring buffer, catch-up with `since`, lobby                   |
 | `packages/db`        | Drizzle schema, committed SQL migrations, migrator with a Postgres advisory lock      |
-| `infra/`             | Docker Compose for local Redis + Postgres (runs on the devbox, see `infra/README.md`) |
+| `apps/router`        | Cloudflare Worker: one address, path routing, hub fallback; a Node stand-in for local |
+| `infra/`             | Docker Compose for local Redis + Postgres (see `infra/README.md`); k6 load test       |
 
 `apps/api` is the REST API (auth, matches, balls, predictions, chat, Ask, innings summaries, admin simulate);
-`packages/core` carries its events to the hubs over Redis and holds the LLM provider chain and governor. `apps/web` is the Next.js app (live scoreboard, ball feed, scorecard, on-device copy);
-`apps/router` arrives in a later milestone.
+`packages/core` carries its events to the hubs over Redis and holds the LLM provider chain and governor.
+`apps/web` is the Next.js app (live scoreboard, ball feed, scorecard, on-device copy).
+
+With `apps/api/.env` set up and after `pnpm build`, `pnpm dev` runs everything: the API (8080), two hubs
+(8081, 8082), the router stand-in (8787) and the web app (3000). Stop one hub process to see fans move to the
+other with no ball missed. `/status` in the web app shows both hubs and the API; each service also serves
+Prometheus `/metrics`.
+
+The load test needs [k6](https://k6.io) and two running hubs: `k6 run infra/k6/ws-load.js` (options at the top
+of the script; set `LOADTEST_KEY` on the hubs and pass it, or 50 sockets per address is the limit).
 
 To run the web app, start the API and a hub, then `pnpm build` and `pnpm --filter @krikbuzz/web dev`, and open
 `http://localhost:3000`. It proxies `/api` to port 8080 and connects to the hub on port 8081 (see

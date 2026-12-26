@@ -57,6 +57,18 @@ jobs:
         run: |
           pnpm db:generate
           test -z "$(git status --porcelain packages/db/drizzle)" || { git status --porcelain packages/db/drizzle; exit 1; }
+      - uses: grafana/setup-k6-action@v1
+      # A small run that proves the script and two hubs work; the real one is run by hand against production.
+      - name: Load test script against two hubs
+        env:
+          LOADTEST_KEY: ci-only-load-test-key
+        run: |
+          PORT=8081 node apps/hub/dist/main.js &
+          PORT=8082 node apps/hub/dist/main.js &
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused http://localhost:8081/health
+          curl --silent --fail --retry 30 --retry-delay 1 --retry-connrefused http://localhost:8082/health
+          k6 run -e SOCKETS=200 -e RAMP_SECONDS=5 -e HOLD_SECONDS=10 -e LOADTEST_KEY="$LOADTEST_KEY" infra/k6/ws-load.js
+          kill %1 %2
       - name: End to end on a phone-sized screen
         if: github.event_name == 'pull_request'
         env:

@@ -80,6 +80,8 @@ export class PushService {
   private readonly head = new Map<string, number>();
   private readonly events = new Map<string, MatchEvent[]>();
   private readonly sending = new Set<Promise<void>>();
+  private sent = 0;
+  private failed = 0;
   private readonly now: () => number;
 
   constructor(private readonly options: PushServiceOptions) {
@@ -99,6 +101,11 @@ export class PushService {
         seenAt: lastSentAt ?? row.createdAt.getTime(),
       });
     }
+  }
+
+  /** For `/status`: how many alerts are on and how sending has gone since the start. */
+  stats(): { subscriptions: number; sent: number; failed: number } {
+    return { subscriptions: this.subs.size, sent: this.sent, failed: this.failed };
   }
 
   /** Turns alerts for a match on, or keeps them on for another hour. */
@@ -233,9 +240,11 @@ export class PushService {
   private async deliver({ endpoint, keys }: Sub, now: number, payload: PushPayload): Promise<void> {
     try {
       await this.options.send({ endpoint, keys }, payload);
+      this.sent += 1;
       await this.options.store.markPushSent(endpoint, new Date(now));
     } catch (error) {
       const status = (error as { statusCode?: unknown }).statusCode;
+      this.failed += 1;
       // The browser has thrown the subscription away.
       if (status === 404 || status === 410) {
         for (const [key, sub] of this.subs) if (sub.endpoint === endpoint) this.subs.delete(key);

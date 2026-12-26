@@ -14,3 +14,4 @@ export {
   subscribeTimelines,
   type TimelinePublisher,
 } from './timeline.js';
+export * from './metrics.js';

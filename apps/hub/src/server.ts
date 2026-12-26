@@ -1,12 +1,22 @@
-import { parseClientMessage, WsQuery, LIMITS } from '@krikbuzz/contracts';
+import { HubStatus, LIMITS, WS_CLOSE, WsQuery } from '@krikbuzz/contracts';
+import { PROMETHEUS_TYPE } from '@krikbuzz/core';
 import uWS from 'uWebSockets.js';
+import { type AccessOptions, type Arrival, createAccess } from './access.js';
 import { type Client, Hub, type HubOptions } from './hub.js';
+import { hubMetrics } from './metrics.js';
 
 const PING_MS = 20_000;
 
 interface SocketData {
   query: WsQuery | null;
+  arrival: Arrival;
   client?: Client;
+  release?: () => void;
+}
+
+export interface ServerOptions extends Omit<HubOptions, 'publish'>, AccessOptions {
+  hubId?: string;
+  events?: () => HubStatus['events'];
 }
 
 export interface HubServer {
@@ -15,9 +25,44 @@ export interface HubServer {
   stop(): void;
 }
 
-export async function startServer(port: number, options: Omit<HubOptions, 'publish'>): Promise<HubServer> {
+/** The request is only readable while its handler runs, so what is needed later is copied out. */
+function arrivalOf(res: uWS.HttpResponse, req: uWS.HttpRequest): Arrival {
+  const headers = new Map<string, string>();
+  req.forEach((name, value) => headers.set(name, value));
+  return {
+    header: (name) => headers.get(name) ?? '',
+    remoteAddress: Buffer.from(res.getRemoteAddressAsText()).toString(),
+  };
+}
+
+export async function startServer(port: number, options: ServerOptions): Promise<HubServer> {
   const app = uWS.App();
   const hub = new Hub({ ...options, publish: (topic, message) => app.publish(topic, message) });
+  const access = createAccess(options);
+  const hubId = options.hubId ?? 'hub';
+  const status = (): HubStatus => ({
+    hubId,
+    ...hub.status(),
+    refusedByIpCap: access.refused,
+    events: options.events?.() ?? 'off',
+  });
+
+  // For the host's health check and the pinger, which have no edge key.
+  app.get('/health', (res) => {
+    res.writeHeader('content-type', 'application/json').end('{"status":"ok"}');
+  });
+
+  const guarded = (path: string, type: string, body: () => string) => {
+    app.get(path, (res, req) => {
+      if (!access.viaRouter(arrivalOf(res, req))) {
+        res.writeStatus('403 Forbidden').end();
+        return;
+      }
+      res.writeHeader('content-type', type).writeHeader('cache-control', 'no-store').end(body());
+    });
+  };
+  guarded('/status', 'application/json', () => JSON.stringify(status()));
+  guarded('/metrics', PROMETHEUS_TYPE, () => hubMetrics(hub, status()));
 
   app.ws<SocketData>('/ws', {
     maxPayloadLength: LIMITS.clientWsMessageBytes,
@@ -25,13 +70,18 @@ export async function startServer(port: number, options: Omit<HubOptions, 'publi
     maxBackpressure: 4 * 1024 * 1024,
     idleTimeout: 60,
     upgrade: (res, req, context) => {
+      const arrival = arrivalOf(res, req);
+      if (!access.admits(arrival)) {
+        res.writeStatus('403 Forbidden').end();
+        return;
+      }
       const since = req.getQuery('since');
       const parsed = WsQuery.safeParse({
         matchId: req.getQuery('matchId'),
         ...(since === undefined || since === '' ? {} : { since }),
       });
       res.upgrade<SocketData>(
-        { query: parsed.success ? parsed.data : null },
+        { query: parsed.success ? parsed.data : null, arrival },
         req.getHeader('sec-websocket-key'),
         req.getHeader('sec-websocket-protocol'),
         req.getHeader('sec-websocket-extensions'),
@@ -39,6 +89,12 @@ export async function startServer(port: number, options: Omit<HubOptions, 'publi
       );
     },
     open: (ws) => {
+      const data = ws.getUserData();
+      const release = access.take(data.arrival);
+      if (!release) {
+        ws.end(WS_CLOSE.tooManyConnections, 'too many connections from this address');
+        return;
+      }
       const client: Client = {
         send: (message) => void ws.send(message),
         bufferedBytes: () => ws.getBufferedAmount(),
@@ -47,7 +103,7 @@ export async function startServer(port: number, options: Omit<HubOptions, 'publi
           ws.end(code, reason);
         },
       };
-      const data = ws.getUserData();
+      data.release = release;
       data.client = client;
       ws.cork(() => {
         hub.open(client, data.query);
@@ -57,12 +113,13 @@ export async function startServer(port: number, options: Omit<HubOptions, 'publi
       const { client } = ws.getUserData();
       if (client) hub.drain(client);
     },
-    message: (_ws, message) => {
-      // pong, ack and react are accepted and, until latency sampling and reactions exist, ignored.
-      parseClientMessage(Buffer.from(message).toString());
+    message: (ws, message) => {
+      const { client } = ws.getUserData();
+      if (client) hub.message(client, Buffer.from(message).toString());
     },
     close: (ws) => {
-      const { client } = ws.getUserData();
+      const { client, release } = ws.getUserData();
+      release?.();
       if (client) hub.close(client);
     },
   });

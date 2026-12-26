@@ -110,6 +110,9 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 86 | Voice upload | `POST /api/matches/:id/ask/voice` takes the raw recording (`audio/*`, ≤1 MB, client stops at 15 s) → `{question, answer}`; 5/min and 20/day per fan, Whisper `whisper-large-v3-turbo` under its own governor budget (`GROQ_WHISPER_RPM`/`RPD`). The browser switches to recording if its recognition has no service |
 | 87 | Offline shell | Serwist precaches the built assets and the pages of the three matches; match data comes only from IndexedDB (the service worker caches no API answers). Off in `next dev`: test with `pnpm build` + `next start` |
 | 88 | Alerts over the open match | The service worker skips them (decision 30), except on Apple's push service: Safari revokes the subscription of a worker that receives pushes without showing them |
+| 89 | Fan's address | The router sends it as `X-Client-IP`, trusted only with a valid `X-Edge-Key`: Cloudflare overwrites `CF-Connecting-IP` between a Worker and another zone, which would have put every fan in one rate-limit bucket. Hubs enforce the key, the 50-socket cap and the `Origin` check |
+| 90 | `/status` and `/metrics` | The page reads `GET /api/status` (public); the API asks each hub in `HUB_URLS` for its `/status`. Each service serves its own Prometheus `/metrics`; through the router they are `/metrics`, `/metrics/hub-a`, `/metrics/hub-b` (counts and timings only, no personal data) |
+| 91 | Latency samples | Network: every pong (one per socket per 20 s is cheap, and 1 in 20 would mean no data with few fans). Paint: every client reports every 20th delivery. Histograms are a small log-bucketed class of our own (20% steps), not the HDR library. Updates decision 26 |
 | — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup; Render deploys from `render.yaml` on push to `main`, Vercel via Git integration, Worker via a `wrangler` GitHub Action; Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
 | 35 | Ball persistence | Save **every** ball: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free) |
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
@@ -270,7 +273,8 @@ Rate limits run in-process per instance (no Upstash cost).
 - Ask: system prompt confined to cricket and this match's data, no tools, answers ≤300 tokens.
 - Passwords bcrypt cost 10; admin seeded from env; signups with admin emails refused; 5 signups/IP/hour;
   disposable email domains blocked; Ask 10/min + 100/day per user; 50 WebSockets per IP (`LOADTEST_KEY` bypass).
-- Client IP for limits comes from the Worker's `CF-Connecting-IP`, trusted only alongside a valid `X-Edge-Key`.
+- Client IP for limits comes from the Worker's `X-Client-IP` (its copy of `CF-Connecting-IP`, decision 89), trusted only
+  alongside a valid `X-Edge-Key`.
 
 ## 12. Failure modes
 | Failure | Behaviour |
@@ -301,6 +305,9 @@ Milestones:
 8. PWA offline, push notifications, voice Ask.
 9. Second hub, kill-a-hub test, `/status`, `/metrics`, load test.
 10. Deploy to Render + Vercel; smoke-test the contract in production.
+
+**Designed but not built** (as of milestone 9): saving every ball (decision 35), emoji reaction totals (decision 43),
+the Upstash 80% / 95% cut-offs (decision 37; `/status` only shows the count) and checkpoints in Upstash (section 5).
 
 ## 14. Testing strategy
 | Layer | Tool | Proves | Runs |
