@@ -123,24 +123,43 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
 | 37 | Upstash budget | `/status` shows commands used (Upstash usage API). Not built: at 80% LLM caches and presence stop using Upstash; at 95% chat falls back to per-hub only |
 
+## 3a. Main trade-offs
+| Choice | What it buys | What it costs |
+|---|---|---|
+| Each hub computes balls from a shared seed and clock (decision 13) | No Redis command per ball, so the free quota lasts; a restarted or second hub agrees without copying state | Balls do not travel over Redis pub/sub, which a strict reading of G1 expects |
+| Balls are regenerated, not saved (decision 35, not built) | No write load, and replay from any `since` | The brief asks for balls in persistent storage and they are not; changing the engine would change past balls |
+| Raw WebSocket, not socket.io | Matches the required `/ws` contract | Reconnect, catch-up and heartbeat are our own code |
+| Template line first, model rewrite for wickets only | Nothing waits on an LLM; stays within free limits | Most commentary is not written by a model |
+| Free tiers: Render, Supabase, Upstash, Vercel, Cloudflare | No cost | Services sleep without a pinger (decision 48), 0.1 CPU, tight LLM limits |
+| Worker on `workers.dev`, no custom domain | One address, no DNS change | No edge cache |
+| Rate limits, leaderboard cache and pending alerts in API memory | No Redis commands | They reset on restart and assume one API instance |
+| Chat filtered locally on send, model review only on report | Instant sending | Abuse the filter misses is visible until reported |
+
 ## 4. Topology
-```
- Phone (Next.js PWA from Vercel CDN, service worker, IndexedDB)
-    │ HTTPS /api/*                     │ WSS /ws
-    ▼                                  ▼
- Cloudflare Worker on krikbuzz.<account>.workers.dev (one base URL, TLS, path routing,
- random hub pick with fallback; reaches Render services via their public URLs)
-    │                                  │
- API on Render (Fastify)             Hub A / Hub B on Render (uWebSockets.js)
-  - auth, REST, Ask, chat, predict     - each runs the deterministic ball generator
-  - only LLM caller                    - fans out balls to its own sockets
-  - settles predictions                - ring buffer of recent balls
-  - writes Supabase (not balls)        - subscribes to Upstash pub/sub for events
-    │            │                                   ▲
-    │            └──── publish events ──► Upstash (pub/sub, timeline,
-    │                                     LLM caches, governor counters, presence)
-    └──► Supabase Postgres (users, predictions, chat, summaries, timeline, push subs)
-    └──► Groq → Groq fallback → Gemini → template
+```mermaid
+flowchart TB
+  phone["Phone: Next.js PWA<br/>service worker, IndexedDB"]
+  vercel["Vercel CDN<br/>static app shell"]
+  router["Cloudflare Worker<br/>path routing, hub pick and fallback"]
+  api["API on Render (Fastify)<br/>auth, REST, Ask, chat, predictions<br/>only LLM caller"]
+  hubA["Hub A (uWebSockets.js)<br/>generates and fans out balls"]
+  hubB["Hub B (uWebSockets.js)<br/>generates and fans out balls"]
+  redis[("Upstash Redis<br/>pub/sub, timeline, LLM cache,<br/>budgets, presence")]
+  db[("Supabase Postgres<br/>users, predictions, chat,<br/>summaries, timeline, push subs")]
+  llm["Groq, then Gemini, then template"]
+
+  vercel -->|app shell| phone
+  phone -->|"HTTPS /api/*"| router
+  phone <-->|"WSS /ws"| router
+  router --> api
+  router --> hubA
+  router --> hubB
+  api -->|publish events| redis
+  redis -->|subscribe| hubA
+  redis -->|subscribe| hubB
+  api --> db
+  api --> llm
+  api -->|Web Push| phone
 ```
 
 ## 5. Deterministic, clock-driven simulation
@@ -246,7 +265,26 @@ on `workers.dev`.
 - Groq limits: possibly as low as 10 RPM / 100 RPD per model (section 14a); verify on the real key.
 
 ## 11. Data model
-**Supabase (Postgres)**
+**Supabase (Postgres)**, defined in `packages/db/src/schema.ts`
+
+```mermaid
+erDiagram
+  users ||--o{ predictions : makes
+  users ||--o{ chat_messages : writes
+  users ||--o{ chat_reports : files
+  users |o--o{ push_subscriptions : owns
+  users |o--o{ timeline : "changes (admin)"
+  matches ||--o{ predictions : has
+  matches ||--o{ chat_messages : has
+  matches ||--o{ push_subscriptions : has
+  matches ||--o{ timeline : has
+  matches ||--o{ editions : "has (unused)"
+  matches ||--o{ balls : "has (unused)"
+  chat_messages ||--o{ chat_reports : receives
+```
+
+`innings_summaries` is keyed by `(edition_id, innings)` with no foreign key.
+
 - `users(id, email unique, name, password_hash, role, created_at)`
 - `matches(id text pk, title, team_a, team_b, seed, epoch_ms, epoch_id, interval_ms)`
 - `editions(id, match_id, epoch_id, n, start_seq, end_seq)` — in the schema, not written to
@@ -268,7 +306,7 @@ on `workers.dev`.
 Rate limits run in-process per instance (no Upstash cost).
 
 ## 11a. Security
-- Secrets only in Render / Worker env vars (JWT secret shared by API and hubs; LLM, Upstash, Supabase, VAPID keys). The router workflow also holds the Cloudflare token and a copy of
+- Secrets only in Render / Worker env vars (JWT secret on the API only; LLM, Upstash, Supabase, VAPID keys). The router workflow also holds the Cloudflare token and a copy of
   `EDGE_KEY` as GitHub Actions secrets.
 - Worker adds `X-Edge-Key`; Render services reject requests without it, except `/api/health` on the API and `/health` on the hubs, for the host's health check and the pinger.
 - CORS: REST only from the `vercel.app` origin; WS checks `Origin` but allows a missing one (scripted tests).
