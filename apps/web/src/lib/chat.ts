@@ -29,12 +29,14 @@ export function retract({ messages, retracted }: ChatState, id: string): ChatSta
 
 /**
  * The newest page replaces what was held, so a retraction missed while disconnected takes effect. Only
- * messages that arrived after the page was read are kept.
+ * messages that arrived while it was being fetched, those not in `heldBefore`, are kept beside it.
  */
-export function latestPage({ messages, retracted }: ChatState, page: ChatMessage[]): ChatState {
-  const last = page.at(-1);
-  const newer = last ? messages.filter((m) => Number(m.id) > Number(last.id)) : [];
-  return tidy([...page, ...newer], retracted);
+export function latestPage(
+  { messages, retracted }: ChatState,
+  page: ChatMessage[],
+  heldBefore: ReadonlySet<string>,
+): ChatState {
+  return tidy([...page, ...messages.filter((m) => !heldBefore.has(m.id))], retracted);
 }
 
 export function olderPage({ messages, retracted }: ChatState, page: ChatMessage[]): ChatState {

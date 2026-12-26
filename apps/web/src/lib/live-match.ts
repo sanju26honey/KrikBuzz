@@ -245,8 +245,10 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
 
   /** What the Chat section learns over REST. */
   const chat = {
-    latest: ({ messages, slowSeconds }: ChatHistoryResponse) => {
-      store.setState((s) => ({ chat: latestPage(s.chat, messages), slowSeconds }));
+    /** What is on screen now; taken before fetching the newest page. */
+    held: (): ReadonlySet<string> => new Set(store.getState().chat.messages.map((m) => m.id)),
+    latest: ({ messages, slowSeconds }: ChatHistoryResponse, heldBefore: ReadonlySet<string>) => {
+      store.setState((s) => ({ chat: latestPage(s.chat, messages, heldBefore), slowSeconds }));
     },
     older: (messages: ChatMessage[]) => {
       store.setState((s) => ({ chat: olderPage(s.chat, messages) }));

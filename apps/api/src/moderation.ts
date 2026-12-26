@@ -32,7 +32,8 @@ const PROFANITY = words([
   'gandu',
   'randi',
 ]);
-const LINK = /https?:\/\/|www\.|[a-z0-9-]\.(?:com|in|net|org|io|ly|me|xyz)(?![a-z])/;
+/** ".in" and ".me" alone are left out: "shot.In the gap" is only a missing space. */
+const LINK = /https?:\/\/|www\.|[a-z0-9-]\.(?:(?:com|net|org|xyz|co\.in)(?![a-z])|[a-z]{2,}\/\S)/;
 const ABUSE = [
   words(['idiot', 'moron', 'loser', 'scum', 'trash', 'garbage'], 's?'),
   /(?<![a-z])(?:kill|hang) (?:yourself|urself)(?![a-z])/,
@@ -42,9 +43,9 @@ const ABUSE = [
 ];
 
 const plain = (text: string): string => text.normalize('NFKC').toLowerCase();
-/** Undoes the usual letter swaps, only where a letter is next to them so scores stay numbers. */
+/** Undoes the usual letter swaps, only where a letter is next to them so scores stay numbers. A closing "!" stays. */
 const unmasked = (text: string): string =>
-  plain(text).replace(/(?<=[a-z])[@$013!]|[@$013!](?=[a-z])/g, (c) => LOOKALIKES[c] ?? c);
+  plain(text).replace(/(?<=[a-z])[@$013]|[@$013!](?=[a-z])/g, (c) => LOOKALIKES[c] ?? c);
 
 export function blockedReason(text: string): string | undefined {
   if (LINK.test(plain(text))) return 'links are not allowed in chat';

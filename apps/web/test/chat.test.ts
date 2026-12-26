@@ -21,13 +21,16 @@ describe('the chat on screen', () => {
 
   it('never brings a retracted message back', () => {
     const chat = retract(addMessage(emptyChat, say(1)), '1');
-    expect(ids(latestPage(chat, [say(1), say(2)]))).toEqual([2]);
+    expect(ids(latestPage(chat, [say(1), say(2)], new Set()))).toEqual([2]);
     expect(ids(addMessage(chat, say(1)))).toEqual([]);
   });
 
-  it('takes the newest page as the truth, keeping only what arrived after it', () => {
-    const held = [1, 2, 3, 6].reduce((c, id) => addMessage(c, say(id)), emptyChat);
-    // 2 was retracted while this phone was disconnected; 6 arrived during the fetch.
-    expect(ids(latestPage(held, [say(3), say(5)]))).toEqual([3, 5, 6]);
+  it('takes the newest page as the truth, keeping only what arrived during the fetch', () => {
+    const held = [1, 2, 3, 4].reduce((c, id) => addMessage(c, say(id)), emptyChat);
+    const before = new Set(held.messages.map((m) => m.id));
+    const during = addMessage(held, say(6));
+    // 2 and the newest, 4, were retracted while this phone was disconnected.
+    expect(ids(latestPage(during, [say(1), say(3), say(5)], before))).toEqual([1, 3, 5, 6]);
+    expect(ids(latestPage(during, [], before))).toEqual([6]);
   });
 });

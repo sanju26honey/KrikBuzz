@@ -18,6 +18,7 @@ const QUICK = ['SIXXX 🔥', 'OUT!', 'What a shot 👏', 'No way 😱'];
 const EDGE_PX = 40;
 /** The messages kept for reading offline. */
 const SAVED = 50;
+const RETRY_MS = 10_000;
 
 const reason = (failure: unknown) =>
   failure instanceof ApiFailure ? failure.message : 'No connection. Try again.';
@@ -74,7 +75,7 @@ function Messages({
       aria-live="off"
       aria-label="Chat messages"
       tabIndex={0}
-      className="h-[45dvh] min-h-56 overflow-y-auto overscroll-contain"
+      className="h-[45dvh] min-h-56 overflow-y-auto overscroll-contain [overflow-anchor:none]"
       onScroll={(e) => {
         const node = e.currentTarget;
         stuck.current = node.scrollHeight - node.scrollTop - node.clientHeight < EDGE_PX;
@@ -134,6 +135,12 @@ function Composer({ state, actions }: { state: LiveState; actions: Actions }) {
   const [error, setError] = useState('');
   const [wait, setWait] = useCooldown();
 
+  // The send that starts slow mode must see it, though it began before.
+  const slowSeconds = useRef(state.slowSeconds);
+  useEffect(() => {
+    slowSeconds.current = state.slowSeconds;
+  }, [state.slowSeconds]);
+
   if (!session) return <SignIn purpose="chat" />;
   const blocked = busy || wait > 0 || state.connection === 'offline';
 
@@ -144,8 +151,8 @@ function Composer({ state, actions }: { state: LiveState; actions: Actions }) {
     try {
       actions.sent(await sendChat(state.matchId, session.token, words));
       // A quick reply leaves a half-written message alone.
-      if (words === text) setText('');
-      setWait(state.slowSeconds);
+      setText((current) => (current === words ? '' : current));
+      setWait(slowSeconds.current);
     } catch (failure) {
       if (failure instanceof ApiFailure && failure.status === 401) setSession(null);
       else setError(reason(failure));
@@ -214,30 +221,44 @@ export function Chat({ state, actions }: { state: LiveState; actions: Actions })
   const [more, setMore] = useState(false);
   const [note, setNote] = useState('');
   const loading = useRef(false);
+  /** Counts failed fetches, each of which is tried again. */
+  const [failures, setFailures] = useState(0);
+  /** The server has answered, so an empty list is real and may replace the saved copy. */
+  const answered = useRef(false);
 
   useEffect(() => {
     if (refresh === undefined) return;
     const gone = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
     void (async () => {
       const saved = await loadChat(matchId);
       if (!gone.signal.aborted) actions.saved(saved);
+      const held = actions.held();
       try {
         const page = await fetchChat(matchId);
         if (gone.signal.aborted) return;
-        actions.latest(page);
+        answered.current = true;
+        actions.latest(page, held);
         setMore(page.more);
       } catch {
-        // Offline: the saved messages stay.
+        // Offline or the API is waking: the saved messages stay until it answers.
+        if (!gone.signal.aborted) {
+          retry = setTimeout(() => {
+            setFailures((n) => n + 1);
+          }, RETRY_MS);
+        }
       }
     })();
     return () => {
       gone.abort();
+      clearTimeout(retry);
     };
-  }, [matchId, refresh, actions]);
+  }, [matchId, refresh, failures, actions]);
 
   useEffect(() => {
-    if (chat.messages.length) void saveChat(matchId, chat.messages.slice(-SAVED));
-  }, [matchId, chat.messages]);
+    const real = chat.messages.length > 0 || chat.retracted.length > 0 || answered.current;
+    if (real) void saveChat(matchId, chat.messages.slice(-SAVED));
+  }, [matchId, chat]);
 
   const loadOlder = useCallback(async () => {
     const first = chat.messages[0];

@@ -164,10 +164,17 @@ describe('reports', () => {
 
 describe('the filters', () => {
   it('catch disguised words and leave cricket talk alone', () => {
-    for (const bad of ['Sh1t', '$hit shot', 'BHENCHOD', 'join at bit.ly/x']) {
+    for (const bad of ['Sh1t!', '$hit!', '$h!t', 'BHENCHOD', 'join at bit.ly/x', 'spam.co.in']) {
       expect(blockedReason(bad), bad).toBeDefined();
     }
-    for (const fine of ['Scunthorpe', 'classic shot!', '6-10 this over', '130 for 3. Lovely.']) {
+    for (const fine of [
+      'what a shot.In the gap',
+      'nice bowling.me too',
+      'Scunthorpe',
+      'classic shot!',
+      '6-10 this over',
+      '130 for 3. Lovely.',
+    ]) {
       expect(blockedReason(fine), fine).toBeUndefined();
     }
   });
