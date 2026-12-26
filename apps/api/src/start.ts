@@ -10,6 +10,7 @@ import {
 import { defaultMatches } from '@krikbuzz/engine';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
+import { BallRecorder } from './ball-recorder.js';
 import { ChatService } from './chat-service.js';
 import type { Env } from './env.js';
 import { AskService } from './llm/ask-service.js';
@@ -98,11 +99,20 @@ export async function startApi(env: Env, store: Store): Promise<() => Promise<vo
     publish: publisher?.send,
     share: env.LLM_COMMENTARY_SHARE,
   });
+  const recorder = new BallRecorder({ matches, store });
+  // After a failed write the database is left alone for a while, not asked again every second.
+  let recordAfter = 0;
   // Due overs are settled within a second; an idle tick costs no database call.
   const settling = setInterval(() => {
     void predictions.tick().catch((error: unknown) => {
       console.error('could not settle predictions', error);
     });
+    if (Date.now() >= recordAfter) {
+      void recorder.tick().catch((error: unknown) => {
+        recordAfter = Date.now() + 30_000;
+        console.error('could not save balls', error);
+      });
+    }
     // Slow mode also has to switch off when nobody is writing.
     void chat.tick();
     void commentary.tick().catch((error: unknown) => {

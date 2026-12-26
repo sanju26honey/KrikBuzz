@@ -1,5 +1,6 @@
 import { TimelineEntry } from '@krikbuzz/contracts';
 import {
+  balls,
   chatMessages,
   chatReports,
   type Db,
@@ -10,7 +11,7 @@ import {
   timeline,
   users,
 } from '@krikbuzz/db';
-import { and, asc, desc, eq, gte, isNull, lt, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, lt, lte, type SQL, sql } from 'drizzle-orm';
 import type { OverKey, Store } from './store.js';
 
 const POINTS = 10;
@@ -85,6 +86,44 @@ export function createDbStore(db: Db): Store {
     },
     async appendTimeline(matchId, epochId, { kind, fromSeq, ...payload }, userId) {
       await db.insert(timeline).values({ matchId, epochId, fromSeq, kind, payload, createdBy: userId });
+    },
+    async lastBall(matchId, upTo) {
+      const [row] = await db
+        .select({ seq: balls.seq, payload: balls.payload })
+        .from(balls)
+        .where(and(eq(balls.matchId, matchId), lte(balls.seq, upTo)))
+        .orderBy(desc(balls.seq))
+        .limit(1);
+      return row && { seq: row.seq, ts: Number(row.payload['hubTs']) };
+    },
+    async saveBalls(batch) {
+      if (batch.length === 0) return;
+      await db
+        .insert(balls)
+        .values(
+          batch.map(({ matchId, seq, editionId, innings, over, ball, ...payload }) => ({
+            matchId,
+            seq,
+            editionId,
+            innings,
+            over,
+            ball,
+            payload,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [balls.matchId, balls.seq],
+          set: {
+            editionId: sql`excluded.edition_id`,
+            innings: sql`excluded.innings`,
+            over: sql`excluded.over`,
+            ball: sql`excluded.ball`,
+            payload: sql`excluded.payload`,
+          },
+        });
+    },
+    async deleteBalls(matchId, upTo) {
+      await db.delete(balls).where(and(eq(balls.matchId, matchId), lte(balls.seq, upTo)));
     },
     async savePrediction(prediction) {
       const rows = await db

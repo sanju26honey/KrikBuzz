@@ -76,6 +76,14 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () =>
     });
     expect(await store.loadTimeline('demo', configs[0]!.epochId)).toEqual(expected);
 
+    // The ball queries too; an earlier run's rows under the same match are written over.
+    const balls = matches.balls('demo', { since: 0, until: 12 }).balls;
+    await store.saveBalls(balls);
+    await store.saveBalls(balls);
+    expect(await store.lastBall('demo', 12)).toEqual({ seq: 12, ts: balls.at(-1)!.hubTs });
+    await store.deleteBalls('demo', 12);
+    expect(await store.lastBall('demo', 12)).toBeUndefined();
+
     // The prediction queries, run on the real database.
     const user = await store.findUserByEmail(fan.email);
     const key = { editionId: `demo:${configs[0]!.epochId}:1`, innings: 1 as const, over: 5 };

@@ -1,4 +1,4 @@
-import type { TimelineEntry } from '@krikbuzz/contracts';
+import type { Ball, TimelineEntry } from '@krikbuzz/contracts';
 import type {
   ChatRecord,
   NewPrediction,
@@ -21,6 +21,7 @@ export function createMemoryStore(now: () => number = Date.now): Store {
   const summaries = new Map<string, SummaryRecord>();
   const pushes = new Map<string, PushSubscriptionRecord>();
   const pushKey = (endpoint: string, matchId: string) => `${endpoint} ${matchId}`;
+  const balls = new Map<string, Map<number, Ball>>();
   const key = (matchId: string, epochId: number) => `${matchId}:${epochId}`;
   return {
     findUserByEmail: (email) => Promise.resolve(users.get(email)),
@@ -39,6 +40,22 @@ export function createMemoryStore(now: () => number = Date.now): Store {
     appendTimeline: (matchId, epochId, entry) => {
       const k = key(matchId, epochId);
       timelines.set(k, [...(timelines.get(k) ?? []), entry]);
+      return Promise.resolve();
+    },
+    lastBall: (matchId, upTo) => {
+      const held = [...(balls.get(matchId)?.values() ?? [])].filter((b) => b.seq <= upTo);
+      const last = held.sort((a, b) => b.seq - a.seq)[0];
+      return Promise.resolve(last && { seq: last.seq, ts: last.hubTs });
+    },
+    saveBalls: (batch) => {
+      for (const ball of batch) {
+        const held = balls.get(ball.matchId) ?? new Map<number, Ball>();
+        balls.set(ball.matchId, held.set(ball.seq, ball));
+      }
+      return Promise.resolve();
+    },
+    deleteBalls: (matchId, upTo) => {
+      for (const seq of balls.get(matchId)?.keys() ?? []) if (seq <= upTo) balls.get(matchId)?.delete(seq);
       return Promise.resolve();
     },
     savePrediction: (prediction) => {

@@ -119,7 +119,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 92 | Hub runtime | The hubs run on Render from `apps/hub/Dockerfile` (Debian 13): uWebSockets.js needs glibc 2.38 and Render's native Node runtime is Debian 12. The API stays on the native runtime |
 | 93 | Wicket commentary | The template line shows at once; the model then writes a short, excited call that replaces it. It gets the template line, the dismissed batter's runs and balls, the bowler's figures and the score or chase, and may use only those names and numbers |
 | — | Dev defaults | Per-app `.env.example` committed, `.env` ignored, env validated with zod at startup (a blank value counts as unset; the API reduces `WEB_ORIGIN` to its origin); Render deploys from `render.yaml` on push to `main`, Vercel via Git integration (root `apps/web`, commands in `vercel.json`), Worker via the `Deploy router` GitHub workflow (`wrangler`, on changes to `apps/router`, off until the repository variable `DEPLOY_ROUTER` is `true`); Drizzle migrations committed and applied by the API at startup under a Postgres advisory lock (Render pre-deploy is paid-only); strict TypeScript with a shared base config |
-| 35 | Ball persistence | **Not built.** Design: the API writes each over to Supabase in one batch (~180 MB/week for 3 matches, under 500 MB free). Today balls are regenerated from the seed and timeline |
+| 35 | Ball persistence | The API writes **every** ball to Supabase, an over at a time, and fills any gap after a restart or sleep from the engine (at most 500 rows per match per second). It keeps the newest 200,000 per match (≈ 5.8 days) so three matches stay near half of the free 500 MB (size is an estimate, not measured). Reads and `/ws` replay still come from the engine |
 | 36 | Edge | ~~Cloudflare CDN in front of Caddy~~ — superseded by decisions 47 and 49 (Worker on workers.dev, no edge cache) |
 | 37 | Upstash budget | `/status` shows commands used (Upstash usage API). Not built: at 80% LLM caches and presence stop using Upstash; at 95% chat falls back to per-hub only |
 
@@ -127,7 +127,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | Choice | What it buys | What it costs |
 |---|---|---|
 | Each hub computes balls from a shared seed and clock (decision 13) | No Redis command per ball, so the free quota lasts; a restarted or second hub agrees without copying state | Balls do not travel over Redis pub/sub, which a strict reading of G1 expects |
-| Balls are regenerated, not saved (decision 35, not built) | No write load, and replay from any `since` | The brief asks for balls in persistent storage and they are not; changing the engine would change past balls |
+| Balls are served from the engine and only written to the database (decision 35) | Replay needs no query and works for any `since` | Two sources: a change to the engine would make replayed balls differ from stored ones. Stored balls lag play by up to an over |
 | Raw WebSocket, not socket.io | Matches the required `/ws` contract | Reconnect, catch-up and heartbeat are our own code |
 | Template line first, model rewrite for wickets only | Nothing waits on an LLM; stays within free limits | Most commentary is not written by a model |
 | Free tiers: Render, Supabase, Upstash, Vercel, Cloudflare | No cost | Services sleep without a pinger (decision 48), 0.1 CPU, tight LLM limits |
@@ -145,7 +145,7 @@ flowchart TB
   hubA["Hub A (uWebSockets.js)<br/>generates and fans out balls"]
   hubB["Hub B (uWebSockets.js)<br/>generates and fans out balls"]
   redis[("Upstash Redis<br/>pub/sub, timeline, LLM cache,<br/>budgets, presence")]
-  db[("Supabase Postgres<br/>users, predictions, chat,<br/>summaries, timeline, push subs")]
+  db[("Supabase Postgres<br/>users, balls, predictions, chat,<br/>summaries, timeline, push subs")]
   llm["Groq, then Gemini, then template"]
 
   vercel -->|app shell| phone
@@ -196,7 +196,7 @@ flowchart TB
 2. Hub runs `gen` → ball JSON (with template commentary and lifecycle flags), serialises it **once**, appends to
    its ring buffer, `app.publish('m:'+id, buf)` (uWS native fan-out).
 3. API runs the same generator to drive side effects: prediction windows and settlement, push, and (only for
-   watched balls) LLM commentary and innings summaries. It does not save balls (decision 35).
+   watched balls) LLM commentary and innings summaries. It also writes the balls to Supabase, an over at a time (decision 35).
 4. API publishes results (`commentary`, `leaderboard`, `innings_summary`, …) to Upstash `ev:{matchId}`; both hubs
    forward them to their sockets.
 
@@ -279,7 +279,7 @@ erDiagram
   matches ||--o{ push_subscriptions : has
   matches ||--o{ timeline : has
   matches ||--o{ editions : "has (unused)"
-  matches ||--o{ balls : "has (unused)"
+  matches ||--o{ balls : has
   chat_messages ||--o{ chat_reports : receives
 ```
 
@@ -289,7 +289,7 @@ erDiagram
 - `matches(id text pk, title, team_a, team_b, seed, epoch_ms, epoch_id, interval_ms)`
 - `editions(id, match_id, epoch_id, n, start_seq, end_seq)` — in the schema, not written to
 - `timeline(match_id, epoch_id, from_seq, kind, payload, created_by)` — admin overrides and speed/pause segments
-- `balls(match_id, seq, edition_id, innings, over, ball, payload jsonb)` — pk `(match_id, seq)`; in the schema, not written to
+- `balls(match_id, seq, edition_id, innings, over, ball, payload jsonb)` — pk `(match_id, seq)`; newest 200,000 per match (decision 35)
 - `predictions(user_id, match_id, edition_id, innings, over, bucket, points, voided, settled_at)` — unique `(user_id, edition_id, innings, over)`
 - `chat_messages(id, match_id, user_id, text, status)`; `chat_reports(message_id, user_id)`
 - `innings_summaries(edition_id, innings, summary, highlights jsonb, provider)`; `push_subscriptions(user_id, match_id, endpoint, keys, expires_at, last_sent_at)`
@@ -363,7 +363,7 @@ test (decision 38): 1,000 sockets from one PC through the Worker, 0.2% failed co
 delivery p50 0.2 s and p99 2.6 s (corrected for the PC's clock), worst single ball about 41 s.
 
 **Designed but not built** (checked against the code on 2026-12-26):
-- saving balls and editions to Supabase (decision 35)
+- saving editions to Supabase (the `editions` table is unused)
 - emoji reactions (decisions 43, 72) and the `match_reset` message
 - the Upstash 80% / 95% cut-offs (decision 37; `/status` only shows the count)
 - generator checkpoints in Upstash (section 5)
