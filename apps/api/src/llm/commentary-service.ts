@@ -2,6 +2,7 @@ import type { ServerMessage } from '@krikbuzz/contracts';
 import type { LlmChain } from '@krikbuzz/core';
 import type { EngineBall } from '@krikbuzz/engine';
 import type { MatchService } from '../match-service.js';
+import { wicketSheet } from './facts.js';
 import type { SummaryService } from './summary-service.js';
 
 /** After a stall only the newest deliveries are worth writing about. */
@@ -12,9 +13,11 @@ const LINE_TOKENS = 80;
 const LINE_CHARS = 220;
 
 const SYSTEM = [
-  'You are a lively cricket commentator.',
-  'Rewrite the line about a wicket as one or two short sentences, keeping every name and fact and adding none.',
-  'Reply with the line only, no quotes.',
+  'You are an excitable TV cricket commentator calling a wicket as it falls.',
+  'Write one or two short, punchy sentences, under 200 characters in all.',
+  'Say who is out and how, then what it means using one or two of the figures given.',
+  'Use only the names and numbers given: invent no shots, fielding details or history, and never credit a run out to the bowler.',
+  'Do not start with the "bowler to batter" form. Reply with the line only, no quotes.',
 ].join(' ');
 
 export interface CommentaryServiceOptions {
@@ -77,7 +80,12 @@ export class CommentaryService {
 
   private async rewrite(matchId: string, ball: EngineBall): Promise<void> {
     const result = await this.options.chain.run(
-      { system: SYSTEM, prompt: ball.commentary, maxTokens: LINE_TOKENS, draft: ball.commentary },
+      {
+        system: SYSTEM,
+        prompt: wicketSheet(this.options.matches.engine(matchId), ball),
+        maxTokens: LINE_TOKENS,
+        draft: ball.commentary,
+      },
       {
         deadlineMs: DEADLINE_MS,
         share: this.options.share ?? 0.5,

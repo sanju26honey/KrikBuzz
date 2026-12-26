@@ -94,6 +94,25 @@ export function inningsSheet(inn: FinishedInnings): string {
   ].join('\n');
 }
 
+/** A wicket and the figures around it, for the model to call. */
+export function wicketSheet(engine: MatchEngine, ball: EngineBall): string {
+  const state = engine.stateAt(ball.seq);
+  const own = engine
+    .balls(Math.max(0, ball.seq - 299), ball.seq)
+    .filter((b) => b.editionId === ball.editionId && b.innings === ball.innings);
+  const { batters, bowlers } = foldInnings(own);
+  const out = batters.find((b) => b.name === ball.wicket?.playerOut);
+  const bowler = bowlers.find((b) => b.name === ball.bowler);
+  return [
+    `Wicket: ${ball.commentary}`,
+    ...(out ? [`Out: ${out.name}, ${plural(out.runs, 'run')} from ${plural(out.balls, 'ball')}.`] : []),
+    ...(bowler
+      ? [`Bowler: ${bowler.name}, ${plural(bowler.wickets, 'wicket')} for ${plural(bowler.runs, 'run')}.`]
+      : []),
+    scoreLine(state),
+  ].join('\n');
+}
+
 const overs = (state: MatchState): string => oversText(state.score.legalBalls);
 
 function chase(state: MatchState): string | undefined {
