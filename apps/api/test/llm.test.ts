@@ -18,7 +18,7 @@ import { VoiceService } from '../src/voice-service.js';
 import { createMemoryStore } from './memory-store.js';
 
 const INTERVAL = 2500;
-const engine = new MatchEngine(defaultMatches({ epochMs: 0 })[0]!);
+const engine = new MatchEngine(defaultMatches({ epochMs: 0 })[0]);
 const played = engine.balls(0, 700);
 const firstWicket = played.find((b) => b.seq > 5 && b.wicket)!;
 const firstInningsEnd = played.find((b) => b.inningsEnd)!;
@@ -223,6 +223,21 @@ describe('commentary', () => {
     await t.commentary.idle();
     expect(t.events).toEqual([{ type: 'commentary', seq: firstWicket.seq, text: 'What a wicket!' }]);
     expect(t.model).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the model the figures behind the wicket', async () => {
+    const t = await setup(() => 'Gone!');
+    t.at(firstWicket.seq - 1);
+    await t.commentary.tick();
+    t.at(firstWicket.seq);
+    await t.commentary.tick();
+    await t.commentary.idle();
+    const { prompt } = t.model.mock.calls[0]![0];
+    expect(prompt).toContain(firstWicket.commentary);
+    expect(prompt).toMatch(
+      new RegExp(`Out: ${firstWicket.wicket!.playerOut}, \\d+ runs? from \\d+ balls?\\.`),
+    );
+    expect(prompt).toContain(`${firstWicket.score.runs}/${firstWicket.score.wickets} after`);
   });
 
   it('costs nothing while nobody watches, and nothing for other balls', async () => {
