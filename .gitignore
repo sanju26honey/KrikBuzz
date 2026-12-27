@@ -14,3 +14,6 @@ apps/web/public/sw.js
 apps/web/public/sw.js.map
 apps/web/public/swe-worker-*
 test-results/
+# Impeccable working files: captures and decision pages
+**/.impeccable/review/
+**/.impeccable/questions/

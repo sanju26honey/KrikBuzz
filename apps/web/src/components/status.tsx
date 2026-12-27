@@ -7,11 +7,12 @@ import { fetchStatus } from '@/lib/api';
 
 const REFRESH_MS = 5000;
 
-/** The last answer from `/api/status`, asked again while the page is showing. */
-function useStatus() {
+/** The last answer from `/api/status`, asked again while the page is showing and `active` holds. */
+export function useStatus(active = true) {
   const [status, setStatus] = useState<StatusResponse>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (!active) return;
     let stopped = false;
     const load = async () => {
       if (document.visibilityState === 'hidden') return;
@@ -30,7 +31,7 @@ function useStatus() {
       stopped = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [active]);
   return { status, failed };
 }
 

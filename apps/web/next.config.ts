@@ -27,6 +27,8 @@ const shell = [
   '/',
   ...defaultMatches().map((match) => `/match/${match.id}`),
   '/manifest.webmanifest',
+  // The still only: the film is too large to hold on every phone.
+  '/film/poster.jpg',
   ...icons,
 ];
 
