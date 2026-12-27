@@ -53,7 +53,7 @@ export function Film() {
   return (
     <video
       ref={ref}
-      className="aspect-video w-full rounded-[1.25rem] bg-[#f3f2ee]"
+      className="aspect-video h-full w-full bg-white object-contain"
       controls
       muted
       loop

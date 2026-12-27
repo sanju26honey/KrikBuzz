@@ -20,6 +20,77 @@ Try it: [web app](https://krik-buzz-ten.vercel.app) · [live system status](http
   figure that data does not hold is rejected.
 - **Runs entirely on free tiers**, across Vercel, Cloudflare, Render, Supabase and Upstash.
 
+## From start to finish
+
+The whole life of a match, from the settings it starts with to the next match beginning.
+
+```mermaid
+flowchart TD
+  subgraph setup["1. Before the first ball"]
+    teams["Six invented teams<br/>11 players each, with batting and bowling ratings"]
+    config["Each match gets two teams, a seed,<br/>a start time and a pace (one ball every 2.5 s)"]
+    teams --> config
+  end
+
+  subgraph make["2. A ball is made"]
+    clock["The clock says ball number N is due"]
+    draw["Engine draws the outcome from seed + N:<br/>dot, runs, four, six, wide, no-ball or wicket"]
+    admin["Admin panel: pause, speed, reset,<br/>force a wicket, six or innings end"]
+    rules["Cricket rules update the score:<br/>strike, over, bowler, free hit, target"]
+    clock --> draw --> rules
+    admin -. "applies from a set ball" .-> draw
+  end
+
+  subgraph send["3. The ball reaches fans"]
+    hubs["Hub A and Hub B each compute<br/>the same ball with a template line"]
+    router["Cloudflare router sends each fan to a healthy hub"]
+    phone["Phone shows score, feed and scorecard<br/>and saves a copy"]
+    hubs --> router --> phone
+    phone -. "lost connection: asks for everything since N" .-> router
+  end
+
+  subgraph side["4. What the ball sets off (API)"]
+    lock["First ball of an over locks predictions"]
+    settle["Last ball of an over scores them<br/>and updates the leaderboard"]
+    ai["AI writes richer commentary<br/>for matches being watched"]
+    push["Push alert for a wicket or a milestone"]
+    store["Ball saved to Postgres"]
+  end
+
+  subgraph fans["5. What fans do"]
+    predict["Predict an over"]
+    chat["Chat and react"]
+    ask["Ask the match"]
+  end
+
+  subgraph finish["6. The end"]
+    over{"Innings over?<br/>overs used, all out<br/>or target reached"}
+    innings{"Which innings?"}
+    summary["AI innings summary with three highlights"]
+    chase["Second innings: the other team chases"]
+    result["Match result"]
+  end
+
+  config --> clock
+  rules --> hubs
+  rules --> lock & settle & ai & push & store
+  ai -. "replaces the template line" .-> hubs
+  settle -. "result and leaderboard" .-> hubs
+  predict --> lock
+  chat --> hubs
+  ask --> ai
+  rules --> over
+  over -- "no: next ball" --> clock
+  over -- yes --> summary --> innings
+  innings -- first --> chase
+  chase --> clock
+  innings -- second --> result
+  result -- "the match loops: a new edition starts" --> clock
+```
+
+The engine needs only the settings, the ball number and any admin changes, so both hubs and the API reach the same
+ball without telling each other. The sections below cover each step.
+
 ## Goals and constraints
 
 - **Scope:** the required REST and WebSocket contract, a WebSocket hub on two instances with Redis pub/sub, an AI
