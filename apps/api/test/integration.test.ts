@@ -13,7 +13,7 @@ import { PredictionService } from '../src/prediction-service.js';
 
 const { DATABASE_URL, REDIS_URL } = process.env;
 
-// Real Postgres and Redis: service containers in CI, or the devbox when its URLs are exported.
+// Real Postgres and Redis: service containers in CI, or your own when their URLs are exported.
 describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () => {
   it('signs up, stores an override and delivers it to a subscriber', async () => {
     await runMigrations(DATABASE_URL!);

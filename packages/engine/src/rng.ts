@@ -7,7 +7,7 @@ function mix(h: number): number {
 
 /**
  * Counter-based randomness: a value in [0, 1) that depends only on its inputs, so an override changes
- * what follows from the new state but never later balls' random numbers (ARCHITECTURE 5a).
+ * what follows from the new state but never later balls' random numbers.
  */
 export function draw(seed: number, seq: number, drawNo: number): number {
   return mix(mix(mix(seed | 0) ^ seq) ^ drawNo) / 0x1_0000_0000;

@@ -6,7 +6,7 @@ import { HubStatus, ServerMessage } from '@krikbuzz/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type LocalRouter, startLocalRouter } from '../src/local.js';
 
-// Windows Smart App Control blocks the uWS binary on some PCs. Skip there, but never in CI.
+// The uWS native binary cannot load on some machines. Skip there, but never in CI.
 const uws = await import('@krikbuzz/hub/server').catch((error: unknown) => {
   if (process.env['CI']) throw error;
   console.warn(`kill-a-hub skipped, uWebSockets.js did not load: ${String(error)}`);

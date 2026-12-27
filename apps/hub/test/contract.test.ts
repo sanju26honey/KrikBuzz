@@ -7,7 +7,7 @@ import { defaultMatches } from '@krikbuzz/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { HubServer } from '../src/server.js';
 
-// Windows Smart App Control blocks the uWS binary on some PCs. Skip there, but never in CI.
+// The uWS native binary cannot load on some machines. Skip there, but never in CI.
 const server = await import('../src/server.js').catch((error: unknown) => {
   if (process.env['CI']) throw error;
   console.warn(`contract tests skipped, uWebSockets.js did not load: ${String(error)}`);

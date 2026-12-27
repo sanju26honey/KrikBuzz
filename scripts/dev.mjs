@@ -1,4 +1,4 @@
-// `pnpm dev` (section 13): the API, two hubs, the router stand-in and the web app, each a local process.
+// `pnpm dev`: the API, two hubs, the router stand-in and the web app, each a local process.
 // Run `pnpm build` first. The API needs Postgres: set it up in apps/api/.env (infra/README.md).
 import { spawn } from 'node:child_process';
 

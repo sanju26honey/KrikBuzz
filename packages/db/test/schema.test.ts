@@ -7,7 +7,7 @@ import { loadDbEnv, migrationsFolder } from '../src/index.js';
 import * as schema from '../src/schema.js';
 
 // In-process Postgres (WASM): proves the committed migrations apply cleanly and the constraints hold,
-// without needing the devbox containers.
+// without needing database containers.
 const pg = new PGlite();
 const db = drizzle(pg, { schema });
 

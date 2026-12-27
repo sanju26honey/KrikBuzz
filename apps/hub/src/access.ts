@@ -1,4 +1,4 @@
-/** Who may connect to a hub, and how many times from one address (decision 61, section 11a). */
+/** Who may connect to a hub, and how many times from one address (decision 61). */
 import { timingSafeEqual } from 'node:crypto';
 
 export const SOCKETS_PER_ADDRESS = 200;

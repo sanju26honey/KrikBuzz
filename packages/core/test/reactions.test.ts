@@ -4,7 +4,7 @@ import { createReactionExchange } from '../src/index.js';
 
 const { REDIS_URL } = process.env;
 
-// A real Redis: the service container in CI, or the devbox when its URL is exported.
+// A real Redis: the service container in CI, or your own when its URL is exported.
 describe.skipIf(!REDIS_URL)('reaction exchange', () => {
   it('delivers one hub’s counts to another', async () => {
     const match = `test-${Date.now()}`;
