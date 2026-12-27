@@ -1,4 +1,4 @@
-import type { InningsSummary, PredictionBucket, Role, TimelineEntry } from '@krikbuzz/contracts';
+import type { Ball, InningsSummary, PredictionBucket, Role, TimelineEntry } from '@krikbuzz/contracts';
 import type { MatchConfig } from '@krikbuzz/engine';
 
 export interface UserRecord {
@@ -81,6 +81,12 @@ export interface Store {
   ensureMatch(config: MatchConfig): Promise<void>;
   loadTimeline(matchId: string, epochId: number): Promise<TimelineEntry[]>;
   appendTimeline(matchId: string, epochId: number, entry: TimelineEntry, userId: string): Promise<void>;
+  /** The stored ball with the highest `seq` up to `upTo`; `ts` is when it was bowled. */
+  lastBall(matchId: string, upTo: number): Promise<{ seq: number; ts: number } | undefined>;
+  /** A ball already stored under the same match and `seq` is replaced. */
+  saveBalls(balls: Ball[]): Promise<void>;
+  /** Deletes a match's balls up to and including `upTo`. */
+  deleteBalls(matchId: string, upTo: number): Promise<void>;
   /** Adds the pick, or changes it while unsettled; false if that over is already settled. */
   savePrediction(prediction: NewPrediction): Promise<boolean>;
   /** A user's picks in one edition, in playing order. */
