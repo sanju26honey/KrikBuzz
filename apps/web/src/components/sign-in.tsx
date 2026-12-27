@@ -20,8 +20,16 @@ function Field({ label, ...props }: { label: string } & React.ComponentProps<'in
 }
 
 /** `purpose` finishes the heading "Join to …". */
-export function SignIn({ purpose = 'predict', offline = false }: { purpose?: string; offline?: boolean }) {
-  const [joining, setJoining] = useState(true);
+export function SignIn({
+  purpose = 'predict',
+  offline = false,
+  loginOnly = false,
+}: {
+  purpose?: string;
+  offline?: boolean;
+  loginOnly?: boolean;
+}) {
+  const [joining, setJoining] = useState(!loginOnly);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -72,17 +80,19 @@ export function SignIn({ purpose = 'predict', offline = false }: { purpose?: str
       <Button type="submit" className="h-11 w-full" disabled={busy || offline}>
         {joining ? 'Create account' : 'Sign in'}
       </Button>
-      <Button
-        type="button"
-        variant="link"
-        className="h-11 w-full"
-        onClick={() => {
-          setJoining(!joining);
-          setError('');
-        }}
-      >
-        {joining ? 'I already have an account' : 'I need an account'}
-      </Button>
+      {!loginOnly && (
+        <Button
+          type="button"
+          variant="link"
+          className="h-11 w-full"
+          onClick={() => {
+            setJoining(!joining);
+            setError('');
+          }}
+        >
+          {joining ? 'I already have an account' : 'I need an account'}
+        </Button>
+      )}
     </form>
   );
 }

@@ -59,7 +59,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 29 | Offline | Read-only scorecard, feed, commentary, last leaderboard from IndexedDB + banner; actions disabled |
 | 30 | Push | Web Push (VAPID) sent only by the API (`web-push`); tap-to-enable toggle per match → `POST /api/push/subscribe`; dead subscriptions pruned on 404/410; service worker skips showing if that match is already on screen; iOS needs Home Screen install (16.4+). See decisions 66–68 |
 | 31 | Voice Ask | Web Speech API on device; fallback: record clip → Groq Whisper |
-| 32 | `/simulate` | Admin control panel: start / pause / resume / speed / reset / inject (force wicket, six, innings end); `demo` limits in decision 52. API only: the web app has no control panel |
+| 32 | `/simulate` | Admin control panel: start / pause / resume / speed / reset / inject (force wicket, six, innings end); `demo` limits in decision 52. The web page for it is `/admin` |
 | 33 | Ops | In-app `/status` page + Prometheus `/metrics` |
 | 34 | Build order | Contract-first vertical slice (section 13) |
 | 38 | Load test | k6 WebSocket load test with a **smaller target (~1,000 sockets across hub A + hub B) run directly against Render**; reports ball-delivery p50/p99 and failed connections. (Replaces the round-1 "10k sockets" target.) |
@@ -367,7 +367,7 @@ delivery p50 0.2 s and p99 2.6 s (corrected for the PC's clock), worst single ba
 - emoji reactions (decisions 43, 72) and the `match_reset` message
 - the Upstash 80% / 95% cut-offs (decision 37; `/status` only shows the count)
 - generator checkpoints in Upstash (section 5)
-- an admin control panel in the web app (decision 32) and team renaming (decision 53)
+- team renaming (decision 53)
 - ETags and aligned ball pages (section 9)
 
 ## 14. Testing strategy
