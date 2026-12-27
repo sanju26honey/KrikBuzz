@@ -1,13 +1,14 @@
 # KrikBuzz Live
 
-A mobile-first, real-time cricket match centre that stays in step through dropped networks and a lost server.
+**[Live app](https://krik-buzz-ten.vercel.app)** · **[Admin panel](https://krik-buzz-ten.vercel.app/admin)** ·
+**[System status](https://krik-buzz-ten.vercel.app/status)** · **[Architecture](ARCHITECTURE.md)**
 
-**[Open the live app](https://krik-buzz-ten.vercel.app)** · [System status](https://krik-buzz-ten.vercel.app/status)
-· [Architecture](ARCHITECTURE.md)
+A mobile-first, real-time cricket match centre that stays in step through dropped networks and a lost server.
 
 | Live                 |                                           |
 | -------------------- | ----------------------------------------- |
 | Web app              | https://krik-buzz-ten.vercel.app          |
+| Admin panel          | https://krik-buzz-ten.vercel.app/admin    |
 | Public API and `/ws` | https://krikbuzz.sanju26honey.workers.dev |
 
 The app runs on free hosting, so the first request may take about a minute while it wakes.
@@ -21,7 +22,7 @@ The app runs on free hosting, so the first request may take about a minute while
 - **Ask the match** by typing or by voice.
 - **Read the AI innings summary** with three highlights.
 - **Install it** on your phone, get wicket alerts and open the scorecard offline.
-- **Run the match** as an admin at `/admin`: pause, change speed, reset, or force a wicket, a six or the end of an
+- **Run the match** as an admin from the **Admin** link at the top of the home page (`/admin`): pause, change speed, reset, or force a wicket, a six or the end of an
   innings.
 
 ## Why it holds up
@@ -91,6 +92,10 @@ curl -X POST http://localhost:8080/api/auth/signup -H "content-type: application
 | ----- | -------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
 | Fan   | `fan@krikbuzz.test`  | `fan-local-pass`       | The signup call above                                                                 |
 | Admin | `admin@krikbuzz.com` | `ABCDEFGHIJ1234567890` | Uncomment `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `apps/api/.env`, then restart the API |
+
+Chat and the leaderboards start with some data: the API adds eight invented fans (Aarav, Meera and others), who
+post a short opening conversation in each match and keep predicting overs while someone is watching. Their
+accounts cannot be signed in to.
 
 These are for local use. The live site has its own database: sign up there for a fan account. Its admin password
 is set on the host and is not in this repository.
