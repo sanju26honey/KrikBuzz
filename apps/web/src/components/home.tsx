@@ -322,7 +322,7 @@ export function Home() {
       </main>
 
       <footer className="installed:hidden text-muted-foreground mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm sm:px-6">
-        <p>The league is invented and its matches are simulated.</p>
+        <p></p>
         <p>
           Built by Sanju (
           <a href="https://sanju26.in" className="underline">

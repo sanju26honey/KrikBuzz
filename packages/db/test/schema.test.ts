@@ -15,8 +15,8 @@ beforeAll(async () => {
   await migrate(db, { migrationsFolder });
   await db.insert(schema.matches).values({
     id: 'demo',
-    title: 'Pune Pythons v Kochi Krakens',
-    teamA: 'pun',
+    title: 'Bangalore Bulls v Kochi Krakens',
+    teamA: 'blr',
     teamB: 'koc',
     seed: 7,
     epochMs: Date.UTC(2026, 11, 25),
