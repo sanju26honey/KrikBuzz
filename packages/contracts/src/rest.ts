@@ -15,6 +15,7 @@ export const ErrorCode = z.enum([
   'forbidden',
   'not_found',
   'conflict',
+  'moderated',
   'rate_limited',
   'internal',
 ]);

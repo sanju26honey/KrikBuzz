@@ -1,4 +1,4 @@
-import type { Ball, TimelineEntry } from '@krikbuzz/contracts';
+import { type Ball, pointsFor, type TimelineEntry } from '@krikbuzz/contracts';
 import type {
   ChatRecord,
   NewPrediction,
@@ -85,7 +85,7 @@ export function createMemoryStore(now: () => number = Date.now): Store {
     settleOver: (over, winner, settledAt) => {
       const open = picks.filter((p) => sameOver(p, over) && !p.settledAt);
       for (const p of open) {
-        p.points = winner === null ? null : p.bucket === winner ? 10 : 0;
+        p.points = winner === null ? null : pointsFor(p.bucket, winner);
         p.voided = winner === null;
         p.settledAt = settledAt;
       }
@@ -104,7 +104,8 @@ export function createMemoryStore(now: () => number = Date.now): Store {
         const won = own.filter((p) => p.points! > 0);
         const reachedAt = won.length ? Math.max(...won.map((p) => p.settledAt!.getTime())) : Infinity;
         const points = won.reduce((sum, p) => sum + p.points!, 0);
-        return [{ userId: user.id, name: user.name, points, correct: won.length, reachedAt }];
+        const correct = won.filter((p) => p.points === 10).length;
+        return [{ userId: user.id, name: user.name, points, correct, reachedAt }];
       });
       rows.sort((a, b) => b.points - a.points || a.reachedAt - b.reachedAt || a.name.localeCompare(b.name));
       return Promise.resolve(rows.slice(0, limit).map(({ reachedAt: _, ...row }) => row));

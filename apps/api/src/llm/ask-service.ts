@@ -2,7 +2,7 @@ import { type LlmChain, memoryCache, type TtlCache } from '@krikbuzz/core';
 import { ApiError } from '../errors.js';
 import type { MatchService } from '../match-service.js';
 import { RateLimiter } from '../rate-limit.js';
-import { askContext, fastAnswer, normalise, scoreLine } from './facts.js';
+import { askContext, fastAnswer, grounded, matchBalls, normalise, scoreLine } from './facts.js';
 import type { SummaryService } from './summary-service.js';
 
 const PER_MINUTE = 10;
@@ -51,7 +51,7 @@ export class AskService {
     const engine = this.options.matches.engine(matchId);
     const head = engine.seqAt(this.now());
     const state = engine.stateAt(head);
-    const fast = fastAnswer(question, state);
+    const fast = fastAnswer(question, state, () => matchBalls(engine, head));
     if (fast !== undefined) return fast;
 
     if (!this.perMinute.take(userId)) throw new ApiError('rate_limited', 'too many questions, wait a minute');
@@ -66,10 +66,11 @@ export class AskService {
 
     const draft = `I can't work that one out just now. Here is where it stands: ${scoreLine(state)}`;
     const summaries = await this.options.summaries.known(state.editionId);
+    const context = askContext(engine, head, summaries);
     const result = await this.options.chain.run(
       {
         system: SYSTEM,
-        prompt: `${askContext(engine, head, summaries)}\n\nFan's question: ${question}`,
+        prompt: `${context}\n\nFan's question: ${question}`,
         maxTokens: ANSWER_TOKENS,
         draft,
       },
@@ -78,6 +79,7 @@ export class AskService {
         parse: (text) => {
           const answer = text.trim().slice(0, ANSWER_CHARS);
           if (!answer) throw new Error('empty answer');
+          if (!grounded(answer, context)) throw new Error('a figure the match data does not hold');
           return answer;
         },
       },

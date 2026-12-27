@@ -4,6 +4,7 @@ import {
   Ball,
   BallsQuery,
   bucketForRuns,
+  pointsFor,
   ChatRequest,
   HealthResponse,
   PredictionRequest,
@@ -61,6 +62,15 @@ describe('required contract shapes', () => {
 
   it('bucketForRuns matches the bucket edges', () => {
     expect([0, 5, 6, 10, 11, 36].map(bucketForRuns)).toEqual(['0-5', '0-5', '6-10', '6-10', '11+', '11+']);
+  });
+});
+
+describe('prediction points', () => {
+  it('gives 10 for the right bucket, 3 for the next one and 0 otherwise', () => {
+    expect([pointsFor('6-10', '6-10'), pointsFor('0-5', '6-10'), pointsFor('11+', '6-10')]).toEqual([
+      10, 3, 3,
+    ]);
+    expect(pointsFor('0-5', '11+')).toBe(0);
   });
 });
 

@@ -21,10 +21,13 @@ async function setup() {
   await matches.load();
   const events: ServerMessage[] = [];
   const review = vi.fn(isAbusive);
+  // What the report tests retract has to get past the send first.
+  const screen = vi.fn(() => Promise.resolve(false));
   const chat = new ChatService({
     matches,
     store,
     review,
+    screen,
     now: clock,
     publish: (_matchId, message) => {
       events.push(message);
@@ -51,6 +54,7 @@ async function setup() {
     chat,
     events,
     review,
+    screen,
     fan,
     say: (headers: Record<string, string>, text: string) =>
       app.inject({ method: 'POST', url: URL, payload: { text }, headers }),
@@ -98,10 +102,23 @@ describe('chat', () => {
     const t = await setup();
     const asha = await t.fan('asha');
     for (const text of ['   ', 'a'.repeat(281), 'what the fuuuck', 'see www.example.com']) {
-      expect((await t.say(asha, text)).statusCode).toBe(400);
+      expect((await t.say(asha, text)).statusCode).toBe(
+        text.startsWith('what') || text.startsWith('see') ? 422 : 400,
+      );
     }
     expect((await t.history()).messages).toEqual([]);
     expect(t.events).toEqual([]);
+  });
+
+  it('blocks what the screen flags with 422, storing and publishing nothing', async () => {
+    const t = await setup();
+    const asha = await t.fan('asha');
+    t.screen.mockResolvedValueOnce(true);
+    const response = await t.say(asha, 'you are all useless');
+    expect([response.statusCode, code(response)]).toEqual([422, 'moderated']);
+    expect((await t.history()).messages).toEqual([]);
+    expect(t.events).toEqual([]);
+    expect((await t.say(asha, 'sorry')).statusCode).toBe(200);
   });
 
   it('pages back from the oldest message held', async () => {

@@ -100,7 +100,7 @@ The demo match has id `demo`. One response holds at most 5,000 balls; it then ad
 | Predictions and leaderboard                         | Done     |                                                                                        |
 | Fan chat, slow mode, reports and LLM moderation     | Done     |                                                                                        |
 | Ask the match                                       | Done     |                                                                                        |
-| LLM commentary                                      | Partial  | Wickets only; other balls use templates                                                |
+| LLM commentary                                      | Partial  | Every ball while watched and within the free budget; otherwise templates               |
 | Persistent storage for users, predictions, chat     | Done     | Postgres                                                                               |
 | Persistent storage for balls                        | Done     | Postgres, written an over at a time; the newest 200,000 per match are kept             |
 | G1: two hubs with Redis pub/sub                     | Partial  | Each hub computes balls itself; Redis carries chat, results, AI text and admin changes |
@@ -162,9 +162,9 @@ milestone. Claude Code wrote the design document, code and tests. The models are
 
 ### AI inside the product
 
-| Use                                                   | Provider and model                                                       | If it fails                                     |
-| ----------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- |
-| Ask, summaries, wicket commentary, chat report review | Groq `openai/gpt-oss-120b`, then `gpt-oss-20b`, then Gemini Flash models | Template; for a report, the word filter decides |
-| Voice Ask where the browser has no speech recognition | Groq `whisper-large-v3-turbo`                                            | "Voice unavailable"                             |
+| Use                                                    | Provider and model                                                       | If it fails                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------ | ----------------------------------------------- |
+| Ask, summaries, commentary, chat screening and reports | Groq `openai/gpt-oss-120b`, then `gpt-oss-20b`, then Gemini Flash models | Template; for a report, the word filter decides |
+| Voice Ask where the browser has no speech recognition  | Groq `whisper-large-v3-turbo`                                            | "Voice unavailable"                             |
 
 Each model has per-minute and per-day budgets. `/api/status` counts what each one answered, failed or skipped.

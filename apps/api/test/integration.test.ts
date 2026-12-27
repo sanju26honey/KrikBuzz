@@ -120,6 +120,11 @@ describe.skipIf(!DATABASE_URL || !REDIS_URL)('against Postgres and Redis', () =>
       voided: true,
     });
 
+    const near = { ...key, over: 7 };
+    await store.savePrediction({ ...pick, ...near, bucket: '6-10' });
+    expect(await store.settleOver(near, '11+', new Date())).toBe(1);
+    expect((await store.userPredictions(user!.id, key.editionId))[2]).toMatchObject({ points: 3 });
+
     // The chat queries.
     const said = await store.saveChat({ matchId: 'demo', userId: user!.id, text: `hello ${run}` });
     const found = { id: said.id, name: 'Fan', text: `hello ${run}`, retracted: false };

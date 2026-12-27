@@ -44,12 +44,12 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 14 | Side-effect owner | The API is the only process that calls the LLM, settles predictions and writes to Supabase (hubs never touch it) |
 | 15 | Access | Watching is public; predict, chat, report and Ask need a JWT |
 | 16 | Auth | bcrypt cost 10 (decision 58); HS256 JWT, 7-day expiry, claims `{sub, name, role}`; admin account seeded from env (decision 60); verified with no DB hit |
-| 17 | Commentary | Instant template line on every ball. LLM call **only for wickets** on watched balls (decisions 69 and 93); boundaries, milestones and over summaries use rich templates. Unwatched balls: template only |
+| 17 | Commentary | Instant template line on every ball. LLM lines on watched balls (decisions 69 and 93); boundaries, milestones and over summaries use rich templates. Unwatched balls: template only |
 | 18 | AI innings summary | Mandatory for every innings someone watched or later opens; generated lazily, cached forever |
 | 19 | LLM providers | Chain: several Groq models → several free Gemini Flash models → template; governor tracks each provider/model (decision 46 supersedes the earlier "one Groq model" choice) |
 | 20 | Ask streaming | Contract JSON endpoint unchanged; `?stream=1` returns SSE tokens for the UI |
-| 21 | Prediction scoring | Flat 10 points per correct bucket; picks lock at the over's first ball; settled at over end; any not-yet-started over of the current edition can be predicted (decision 71) |
-| 22 | Chat moderation | Local filter only on send (instant). Report → first report triggers one LLM review, verdict cached per message, 5 reports/min per fan, `chat_retract` to all if flagged |
+| 21 | Prediction scoring | 10 points for the right bucket, 3 for the one next to it; picks lock at the over's first ball; settled at over end; any not-yet-started over of the current edition can be predicted (decision 71) |
+| 22 | Chat moderation | On send: word filter, then one LLM screen (2 s; if no model answers, the word filter stands); a blocked message gets 422. Report → first report triggers one LLM review, verdict cached per message, 5 reports/min per fan, `chat_retract` to all if flagged |
 | 23 | Big gaps | WS backlog capped at 5,000 balls; beyond that `backlog_truncated {fromSeq,toSeq}` and older balls via cacheable REST |
 | 24 | No `since` | `snapshot` + last 12 balls, then live |
 | 25 | Lifecycle order | Every ball carries `editionId`; `editionStart` / `inningsEnd` flags on the ball itself; `match_reset` was meant only to drive UI animation and is not sent |
@@ -70,7 +70,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 43 | Emoji reactions | **Not built.** 🔥 😱 👏 per ball; each hub sums taps in memory and broadcasts totals to its fans every 1 s; hubs exchange counts over Upstash at most every 5 s and only while reactions are flowing (≤ ~35K commands/day worst case) |
 | 44 | Ask chips | 3–4 suggestion chips that change with match state; most answered by the no-LLM fast path |
 | 45 | Chat feel | Text + emoji, no images; last 50 messages, older on scroll; auto slow mode up to 1 msg/10 s per fan during spikes; one-tap quick chips ("SIXXX 🔥", "OUT!") |
-| 46 | LLM load spreading | Summaries and Ask go through several Groq models, then several free Gemini Flash models, then template; LLM highlight commentary only for wickets. Governor tracks each provider/model separately |
+| 46 | LLM load spreading | Summaries and Ask go through several Groq models, then several free Gemini Flash models, then template; commentary as in decision 69. Governor tracks each provider/model separately |
 | 47 | Router | **Cloudflare Worker** replaces Caddy: routes `/api/*` → API and `/ws` → hub A or B (random pick, fallback to the other on failure). Free: 100K requests/day; a WebSocket counts once at open. Render services drop to 3 (API, hub A, hub B ≈ 504 h/week) |
 | 48 | Keep awake | Pinger all week (Sanju's call). Risk accepted: Render's acceptable-use policy bans "circumventing usage restrictions" |
 | 49 | Custom domain | **Dropped.** sanju26.in DNS stays where it is; no Cloudflare CDN/edge cache. Supersedes decisions 36 and 39. App on `*.vercel.app`; Worker on `*.workers.dev` (confirmed; no edge caching on workers.dev) |
@@ -83,9 +83,9 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 56 | Leaderboards | **This match** (current edition, default) + **This week** (`?scope=week`, all editions of that match during the hackathon week) |
 | 57 | Crowd split | Revealed once at lock, bundled into the lock message (no extra Upstash commands) |
 | 58 | Password hashing | **bcrypt cost 10** (light on Render's 0.1 CPU / 512 MB) |
-| 59 | Bot signups | No CAPTCHA (would break scripted signup); 5 signups per IP per hour; disposable email domains blocked; per-account limits on chat, predict, Ask |
+| 59 | Bot signups | No CAPTCHA (would break scripted signup); 100 signups per IP per hour (raised so scripted tests are not blocked); disposable email domains blocked; per-account limits on chat, predict, Ask |
 | 60 | Admin | Admin account seeded at deploy from `ADMIN_EMAIL` + `ADMIN_PASSWORD`; signups using an admin email refused |
-| 61 | Limits (looser) | Ask 10/min and 100/day per user (fast-path answers don't count); max 50 WebSockets per IP; `LOADTEST_KEY` bypasses the per-IP cap |
+| 61 | Limits (looser) | Ask 10/min and 100/day per user (fast-path answers don't count); max 200 WebSockets per IP; `LOADTEST_KEY` bypasses the per-IP cap |
 | 62 | TDD | Tests first for engine, predictions and the contract; UI components tested after |
 | 63 | Live LLM in tests | Local fake provider always (can simulate 429/timeouts); opt-in `pnpm test:live` makes 3 real calls (Groq, Gemini, Whisper), never automatic |
 | 64 | CI | GitHub Actions: unit, determinism, contract, chaos on every push (Redis + Postgres service containers); Playwright on PRs; the hub image is built and started, the Worker bundled (dry run) and the load test script run small against two hubs |
@@ -93,8 +93,8 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 66 | Follow for push | API follows (ticks) any match with ≥1 active push subscription, even with no viewers (clock calculation only, no LLM) |
 | 67 | Push anti-spam | Same notification `tag` (new replaces old); max one buzz per fan per 3 min, events in between folded into the next ("3 wickets and 2 sixes in 3 min! PUN 120/6"); subscription expires after 1 h with "Tap to keep alerts on" |
 | 68 | Push events | **Everything:** wickets, sixes, 50s/100s, innings end (links to AI summary, generated on open). All folded by the 3-min cap |
-| 69 | LLM commentary scope | Wickets only (resolves conflict between decisions 17 and 46) |
-| 70 | REST cap | `GET /balls?since=` returns at most 5,000 balls plus `truncated: true, nextSince` when cut; re-seed `demo`'s epoch shortly before judging so `since=0` is complete. Small contract risk accepted. Re-seeding is a one-off fresh start that does reset `seq` (exception to decision 11): `snapshot` carries an `epochId`, and clients wipe their IndexedDB copy of that match when it changes |
+| 69 | LLM commentary scope | Every ball of a watched match: a wicket gets its own call; the other balls are written six to a call (JSON, one line each). A line holding a figure that is not in its ball's facts is dropped. Model lines are not saved |
+| 70 | REST cap | `GET /balls?since=` returns at most 5,000 balls plus `truncated: true, nextSince` when cut; `since=0`, or none, returns the newest 5,000. Re-seeding is a one-off fresh start that does reset `seq` (exception to decision 11): `snapshot` carries an `epochId`, and clients wipe their IndexedDB copy of that match when it changes |
 | 71 | Prediction window | Accept any over in the current edition that hasn't started; started/finished overs → 409. `over` is 1-based as displayed (1–20). Lock and settlement unchanged |
 | 72 | Guest reactions | **Not built** (decision 43). Guests may react; 1 reaction/s per socket |
 | 73 | Local infra | No Docker on the dev PC. Redis + Postgres run as containers on Sanju's **other Windows machine on the same LAN**, driven from the dev PC with the Docker CLI over an SSH context (`docker context create devbox --docker host=ssh://<user>@<devbox>`), so `docker compose up` here starts them there. API, hubs and web run as local Node processes; kill-a-hub = stop a local hub process. Devbox needs Windows OpenSSH Server on, Docker Desktop running under the same user, a fixed address (hostname or DHCP reservation), firewall open for 6379/5432 on the Private profile only, passwords on both. Fallback if the SSH context misbehaves on Windows: start the containers there by hand and point `.env` at the devbox. CI still uses service containers |
@@ -129,7 +129,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | Each hub computes balls from a shared seed and clock (decision 13) | No Redis command per ball, so the free quota lasts; a restarted or second hub agrees without copying state | Balls do not travel over Redis pub/sub, which a strict reading of G1 expects |
 | Balls are served from the engine and only written to the database (decision 35) | Replay needs no query and works for any `since` | Two sources: a change to the engine would make replayed balls differ from stored ones. Stored balls lag play by up to an over |
 | Raw WebSocket, not socket.io | Matches the required `/ws` contract | Reconnect, catch-up and heartbeat are our own code |
-| Template line first, model rewrite for wickets only | Nothing waits on an LLM; stays within free limits | Most commentary is not written by a model |
+| Template line first, model rewrite after: wickets alone, other balls six to a call | Nothing waits on an LLM; fewer calls | A line can arrive about 15 s late; once a budget is spent the template stays |
 | Free tiers: Render, Supabase, Upstash, Vercel, Cloudflare | No cost | Services sleep without a pinger (decision 48), 0.1 CPU, tight LLM limits |
 | Worker on `workers.dev`, no custom domain | One address, no DNS change | No edge cache |
 | Rate limits, leaderboard cache and pending alerts in API memory | No Redis commands | They reset on restart and assume one API instance |
@@ -205,7 +205,7 @@ flowchart TB
   carries across innings boundaries). `over` is 1-based.
 - Lock = scheduled time of that over's first ball (known in advance from the clock); later requests → 409; UI
   countdown ring. The lock message carries the crowd split.
-- Settlement at the over's last legal ball: API awards 10 points per correct pick in one SQL statement, refreshes the
+- Settlement at the over's last legal ball: API awards 10 points per correct pick (3 for the next bucket) in one SQL statement, refreshes the
   leaderboard cache, publishes one `prediction_result`. Short overs are voided.
 - Lazy catch-up: reading a leaderboard first settles any finished-but-unsettled overs (balls are regenerable).
 - Ties: shared rank (1, 2, 2, 4); within a tie, whoever reached the score first is listed first.
@@ -313,8 +313,8 @@ Rate limits run in-process per instance (no Upstash cost).
 - zod on every input; Drizzle parameterised SQL; React escaping; chat ≤280 chars, Ask ≤300 chars; client WS
   messages ≤1 KB and only `pong`, `ack`, reactions accepted.
 - Ask: system prompt confined to cricket and this match's data, no tools, answers ≤300 tokens.
-- Passwords bcrypt cost 10; admin seeded from env; signups with admin emails refused; 5 signups/IP/hour;
-  disposable email domains blocked; Ask 10/min + 100/day per user; 50 WebSockets per IP (`LOADTEST_KEY` bypass).
+- Passwords bcrypt cost 10; admin seeded from env; signups with admin emails refused; 100 signups/IP/hour;
+  disposable email domains blocked; Ask 10/min + 100/day per user; 200 WebSockets per IP (`LOADTEST_KEY` bypass).
 - Client IP for limits comes from the Worker's `X-Client-IP` (its copy of `CF-Connecting-IP`, decision 89), trusted only
   alongside a valid `X-Edge-Key`.
 

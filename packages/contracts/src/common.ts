@@ -37,6 +37,12 @@ export function bucketForRuns(runs: number): PredictionBucket {
   return '11+';
 }
 
+/** 10 points for the right bucket, 3 for the one next to it. */
+export function pointsFor(pick: PredictionBucket, winner: PredictionBucket): number {
+  const off = Math.abs(PREDICTION_BUCKETS.indexOf(pick) - PREDICTION_BUCKETS.indexOf(winner));
+  return off === 0 ? 10 : off === 1 ? 3 : 0;
+}
+
 export const Role = z.enum(['fan', 'admin']);
 export type Role = z.infer<typeof Role>;
 

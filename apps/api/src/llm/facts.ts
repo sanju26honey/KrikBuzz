@@ -94,6 +94,58 @@ export function inningsSheet(inn: FinishedInnings): string {
   ].join('\n');
 }
 
+const numbers = (text: string): string[] =>
+  (text.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n)));
+
+/** Whether every figure in `text` appears in `facts`. Numbers written as words are not checked. */
+export function grounded(text: string, facts: string): boolean {
+  const known = new Set(numbers(facts));
+  return numbers(text).every((n) => known.has(n));
+}
+
+/** One delivery's facts, for the model to describe. */
+export function ballSheet(ball: EngineBall): string {
+  const { runs, wickets } = ball.score;
+  return `${ball.commentary} Runs ${ball.runs}, extras ${ball.extras}. Score ${runs}/${wickets}, over ${ball.over}, ball ${ball.ball}.`;
+}
+
+/** The top scorer and wicket-taker of the match so far, over both innings. */
+function leaders(balls: readonly EngineBall[]) {
+  const innings = ([1, 2] as const).map((n) => foldInnings(balls.filter((b) => b.innings === n)));
+  const [bat] = innings.flatMap((i) => i.batters).toSorted((a, b) => b.runs - a.runs || a.balls - b.balls);
+  const [bowl] = innings
+    .flatMap((i) => i.bowlers)
+    .toSorted((a, b) => b.wickets - a.wickets || a.runs - b.runs);
+  return { bat, bowl };
+}
+
+const LEADERS: [RegExp, (balls: readonly EngineBall[]) => string][] = [
+  [
+    /^(who )?(top|highest|leading|best) (run )?(scorer|batter|batsman)$|^who (has )?(scored )?most runs$/,
+    (balls) => {
+      const { bat } = leaders(balls);
+      return bat
+        ? `${bat.name} is the top scorer with ${bat.runs} from ${plural(bat.balls, 'ball')}.`
+        : 'Nobody has batted yet.';
+    },
+  ],
+  [
+    /^(who )?(top|highest|leading|best) (wicket taker|bowler)$|^who (has )?(taken |took )?most wickets$/,
+    (balls) => {
+      const { bowl } = leaders(balls);
+      return bowl?.wickets
+        ? `${bowl.name} has the most wickets: ${bowl.wickets} for ${plural(bowl.runs, 'run')}.`
+        : 'No bowler has taken a wicket yet.';
+    },
+  ],
+];
+
+/** The deliveries of the match now in play, up to `head`. */
+export function matchBalls(engine: MatchEngine, head: number): EngineBall[] {
+  const { editionId } = engine.stateAt(head);
+  return engine.editionBalls(Number(editionId.slice(editionId.lastIndexOf(':') + 1)), head);
+}
+
 /** A wicket and the figures around it, for the model to call. */
 export function wicketSheet(engine: MatchEngine, ball: EngineBall): string {
   const state = engine.stateAt(ball.seq);
@@ -186,31 +238,50 @@ export const normalise = (question: string): string =>
     .trim();
 
 /** Answers the everyday questions from the state alone; only a whole, plain question matches. */
-export function fastAnswer(question: string, state: MatchState): string | undefined {
+export function fastAnswer(
+  question: string,
+  state: MatchState,
+  balls: () => readonly EngineBall[],
+): string | undefined {
   const words = normalise(question)
     .replace(/\b(what|who)s\b/g, '$1')
     .split(' ')
     .filter((word) => !FILLERS.has(word))
     .join(' ');
+  const leader = LEADERS.find(([pattern]) => pattern.test(words));
+  if (leader) return leader[1](balls());
   return FAST.find(([pattern]) => pattern.test(words))?.[1](state);
 }
 
-/** What the model may answer from: the state, this innings' figures and the last 30 deliveries. */
+/** What the model may answer from: the state, each innings' figures and the last 30 deliveries. */
 export function askContext(engine: MatchEngine, head: number, summaries: readonly string[]): string {
   const state = engine.stateAt(head);
-  const edition = engine.balls(Math.max(0, head - 299), head).filter((b) => b.editionId === state.editionId);
+  const edition = matchBalls(engine, head);
   const own = edition.filter((b) => b.innings === state.innings);
-  const { batters, bowlers } = foldInnings(own);
+  const figuresOf = (innings: 1 | 2) => {
+    const { batters, bowlers } = foldInnings(edition.filter((b) => b.innings === innings));
+    const team = innings === state.innings ? state.battingTeam.name : state.bowlingTeam.name;
+    return [
+      `Innings ${innings}, ${team} batting: ${batters.map((b) => `${b.name} ${b.runs} (${b.balls})${b.out ? ' out' : ''}`).join(', ')}.`,
+      `Innings ${innings} bowling: ${bowlers.map((b) => `${b.name} ${b.wickets}/${b.runs} (${oversText(b.legalBalls)})`).join(', ')}.`,
+    ];
+  };
+  const { runs, legalBalls, target } = state.score;
   return [
     `Match: ${engine.config.title}. Innings ${state.innings}.`,
+    'A T20 innings is 20 overs, 120 balls and 10 wickets, with 6 balls an over.',
     scoreLine(state),
+    `Run rate ${runRate(runs, legalBalls)}.`,
+    ...(target !== undefined && runs < target && legalBalls < 120
+      ? [`Required run rate ${runRate(target - runs, 120 - legalBalls)}.`]
+      : []),
     ...(state.firstInnings
       ? [`First innings: ${state.firstInnings.runs}/${state.firstInnings.wickets}.`]
       : []),
     battersLine(state),
     bowlerLine(state),
-    `This innings, batting: ${batters.map((b) => `${b.name} ${b.runs} (${b.balls})${b.out ? ' out' : ''}`).join(', ')}.`,
-    `This innings, bowling: ${bowlers.map((b) => `${b.name} ${b.wickets}/${b.runs} (${oversText(b.legalBalls)})`).join(', ')}.`,
+    ...(state.innings === 2 ? figuresOf(1) : []),
+    ...figuresOf(state.innings),
     ...(summaries.length ? [`Summaries: ${summaries.join(' ')}`] : []),
     'Recent deliveries, oldest first:',
     ...own.slice(-30).map((b) => `${b.over - 1}.${b.ball} ${b.commentary}`),

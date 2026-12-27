@@ -91,8 +91,10 @@ export class MatchService {
   balls(matchId: string, { since, until }: BallsQuery): BallsResponse {
     const { engine } = this.match(matchId);
     const head = Math.min(engine.seqAt(this.now()), until ?? Infinity);
-    const to = Math.min(head, since + LIMITS.ballsPageMax);
-    const balls = engine.balls(since + 1, to).map((ball) => ({ ...ball, hubTs: engine.timeOf(ball.seq) }));
+    // `since=0` is a caller with nothing yet: it gets the newest page, not the oldest.
+    const from = since === 0 ? Math.max(1, head - LIMITS.ballsPageMax + 1) : since + 1;
+    const to = Math.min(head, from + LIMITS.ballsPageMax - 1);
+    const balls = engine.balls(from, to).map((ball) => ({ ...ball, hubTs: engine.timeOf(ball.seq) }));
     return { balls, ...(to < head ? { truncated: true, nextSince: to } : {}) };
   }
 

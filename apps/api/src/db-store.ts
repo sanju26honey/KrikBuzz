@@ -1,4 +1,4 @@
-import { TimelineEntry } from '@krikbuzz/contracts';
+import { pointsFor, PREDICTION_BUCKETS, TimelineEntry } from '@krikbuzz/contracts';
 import {
   balls,
   chatMessages,
@@ -168,7 +168,10 @@ export function createDbStore(db: Db): Store {
       const points =
         winner === null
           ? null
-          : sql`case when ${predictions.bucket} = ${winner} then ${POINTS}::int else 0 end`;
+          : sql`case ${predictions.bucket} ${sql.join(
+              PREDICTION_BUCKETS.map((b) => sql`when ${b} then ${pointsFor(b, winner)}::int`),
+              sql` `,
+            )} end`;
       const rows = await db
         .update(predictions)
         .set({ points, voided: winner === null, settledAt })
@@ -184,7 +187,7 @@ export function createDbStore(db: Db): Store {
           userId: predictions.userId,
           name: users.name,
           points,
-          correct: sql<number>`(count(*) filter (where ${predictions.points} > 0))::int`,
+          correct: sql<number>`(count(*) filter (where ${predictions.points} = ${POINTS}))::int`,
         })
         .from(predictions)
         .innerJoin(users, eq(users.id, predictions.userId))

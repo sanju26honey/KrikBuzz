@@ -1,6 +1,7 @@
 import {
   AuthResponse,
   bucketForRuns,
+  pointsFor,
   ErrorResponse,
   LeaderboardResponse,
   MyPredictionsResponse,
@@ -186,11 +187,12 @@ describe('settlement and leaderboard', () => {
     expect(board).toMatchObject({ scope: 'match', editionId: 'demo:1:1' });
     expect(board.entries.map((e) => [e.rank, e.name, e.points, e.correct])).toEqual([
       [1, 'asha', 10, 1],
-      [2, 'bala', 0, 0],
+      [2, 'bala', pointsFor(wrong(two.bucket), two.bucket), 0],
     ]);
     expect((await t.board()).entries).toEqual(board.entries);
     expect((await t.mine(asha))[0]).toMatchObject({ status: 'won', points: 10 });
-    expect((await t.mine(bala))[0]).toMatchObject({ status: 'lost', points: 0 });
+    const points = pointsFor(wrong(two.bucket), two.bucket);
+    expect((await t.mine(bala))[0]).toMatchObject({ status: points ? 'won' : 'lost', points });
   });
 
   it('shares a rank on a tie, listing whoever got there first', async () => {

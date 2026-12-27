@@ -34,7 +34,7 @@ import type { StatusService } from './status-service.js';
 import type { VoiceService } from './voice-service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
-const SIGNUPS_PER_HOUR = 5;
+export const SIGNUPS_PER_HOUR = 100;
 const PICKS_PER_MINUTE = 30;
 const REPORTS_PER_MINUTE = 5;
 const PUSH_CHANGES_PER_MINUTE = 30;
