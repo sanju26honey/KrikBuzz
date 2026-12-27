@@ -19,6 +19,8 @@ import {
   PushUnsubscribeResponse,
   ReportResponse,
   type SignupRequest,
+  type SimulateRequest,
+  SimulateResponse,
   StatusResponse,
   SummariesResponse,
   VoiceAskResponse,
@@ -141,4 +143,9 @@ export async function askByVoice(matchId: string, token: string, recording: Blob
     timeoutMs: 30_000,
   });
   return VoiceAskResponse.parse(answer);
+}
+
+/** Admin only; the API refuses anyone else. */
+export async function simulate(matchId: string, token: string, body: SimulateRequest) {
+  return SimulateResponse.parse(await call(`/api/matches/${matchId}/simulate`, { token, body }));
 }
