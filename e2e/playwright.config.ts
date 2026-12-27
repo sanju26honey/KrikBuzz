@@ -1,4 +1,4 @@
-/** End to end on a phone-sized screen (design section 14). Run `pnpm build` first. */
+/** End to end on a phone-sized screen. Run `pnpm build` first. */
 import { defineConfig, devices } from '@playwright/test';
 
 const ci = process.env.CI !== undefined;

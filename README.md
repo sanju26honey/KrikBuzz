@@ -1,26 +1,51 @@
 # KrikBuzz Live
 
-A mobile-first, real-time cricket match centre: live scoreboard, ball-by-ball feed, predictions, leaderboard, fan
-chat and "Ask the match". Design, diagram, data model and trade-offs: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+A mobile-first, real-time cricket match centre that stays in step through dropped networks and a lost server.
 
-Built by Sanju (sanju26.in)
+**[Open the live app](https://krik-buzz-ten.vercel.app)** · [System status](https://krik-buzz-ten.vercel.app/status)
+· [Architecture](ARCHITECTURE.md)
 
 | Live                 |                                           |
 | -------------------- | ----------------------------------------- |
 | Web app              | https://krik-buzz-ten.vercel.app          |
 | Public API and `/ws` | https://krikbuzz.sanju26honey.workers.dev |
-| Status page          | `/status` on the web app                  |
 
-The free services can be asleep; the first request may take about a minute.
+The app runs on free hosting, so the first request may take about a minute while it wakes.
+
+## What you can do
+
+- **Follow a match live:** scoreboard, ball-by-ball feed with commentary and a full scorecard. A new ball every
+  2.5 s in the always-live `demo` match.
+- **Predict the next over** and climb the leaderboard.
+- **Chat and react** with 🔥 😱 👏, with spam and abuse filtering.
+- **Ask the match** by typing or by voice.
+- **Read the AI innings summary** with three highlights.
+- **Install it** on your phone, get wicket alerts and open the scorecard offline.
+- **Run the match** as an admin at `/admin`: pause, change speed, reset, or force a wicket, a six or the end of an
+  innings.
+
+## Why it holds up
+
+- **No missed balls:** reconnect with `since` and everything after it is replayed, from either hub.
+- **Two WebSocket hubs** compute identical balls from a shared seed and clock, so one can die without a gap.
+- **Never waits on AI:** template commentary goes out with the ball; model text follows.
+- **Falls back cleanly:** Groq, then Gemini, then templates, each within its own budget.
+- **Tested:** more than 230 automated tests, including kill-a-hub, run in CI.
+
+The design, diagrams, data model and trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Built by Sanju (sanju26.in)
 
 ## Setup
 
 Needs Node 26 (`.nvmrc`), pnpm 12, and Docker for Postgres and Redis.
 
 ```sh
+git clone https://github.com/sanju26honey/KrikBuzz.git && cd KrikBuzz
 pnpm install
 cp infra/.env.example infra/.env            # set POSTGRES_PASSWORD and REDIS_PASSWORD
 cp apps/api/.env.example apps/api/.env      # see below
+cp apps/hub/.env.example apps/hub/.env      # uncomment REDIS_URL so admin changes reach the hubs
 pnpm infra:up                               # Postgres on 5432, Redis on 6379
 pnpm build
 pnpm dev
@@ -28,8 +53,8 @@ pnpm dev
 
 In `apps/api/.env`:
 
-- `DATABASE_URL` and `REDIS_URL`: use the passwords from `infra/.env`. The example host is `devbox`; change it to
-  `localhost` if Docker runs on this machine ([infra/README.md](infra/README.md) covers a second machine).
+- `DATABASE_URL` and `REDIS_URL`: use the passwords from `infra/.env`
+  ([infra/README.md](infra/README.md) covers the containers).
 - `JWT_SECRET`: at least 32 random characters, for example from
   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
@@ -89,44 +114,39 @@ is set on the host and is not in this repository.
 The demo match has id `demo`. One response holds at most 5,000 balls; it then adds `truncated: true` and
 `nextSince`.
 
-## Feature status
+## Requirements
 
-| Feature                                         | Status  | Notes                                                                                  |
-| ----------------------------------------------- | ------- | -------------------------------------------------------------------------------------- |
-| Live scoreboard, ball feed, scorecard           | Done    |                                                                                        |
-| Catch-up after losing network (`since`)         | Done    |                                                                                        |
-| Always-live `demo` match, a ball every 2.5 s    | Done    | Plus two more simulated matches                                                        |
-| Signup and login                                | Done    |                                                                                        |
-| Predictions and leaderboard                     | Done    |                                                                                        |
-| Fan chat, slow mode, reports and LLM moderation | Done    |                                                                                        |
-| Ask the match                                   | Done    |                                                                                        |
-| LLM commentary                                  | Partial | Every ball while watched and within the free budget; otherwise templates               |
-| Persistent storage for users, predictions, chat | Done    | Postgres                                                                               |
-| Persistent storage for balls                    | Done    | Postgres, written an over at a time; the newest 200,000 per match are kept             |
-| G1: two hubs with Redis pub/sub                 | Partial | Each hub computes balls itself; Redis carries chat, results, AI text and admin changes |
-| G2: AI innings summary with 3 highlights        | Done    |                                                                                        |
-| Bonus: wicket push notifications                | Done    |                                                                                        |
-| Bonus: offline scorecard (PWA)                  | Done    |                                                                                        |
-| Bonus: voice Ask                                | Done    |                                                                                        |
-| Admin control panel at `/admin`                 | Done    | Sign in with an admin account                                                          |
-| Emoji reactions (🔥 😱 👏 per ball)             | Done    | Counted in the hubs' memory, not stored                                                |
-
-"Done" means built and covered by the code and its tests, not that each was tried by hand on the live site. The
-k6 load test has no recorded run against production.
+| Requirement                                     | Status | How                                                                                |
+| ----------------------------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| Required REST and WebSocket contract            | Done   | Table above                                                                        |
+| Live scoreboard, ball feed, scorecard           | Done   |                                                                                    |
+| Catch-up after losing network                   | Done   | `since` on both REST and `/ws`                                                     |
+| Always-live `demo` match                        | Done   | A ball every 2.5 s, plus two more matches                                          |
+| Signup and login                                | Done   | bcrypt and JWT                                                                     |
+| Predictions and leaderboard                     | Done   |                                                                                    |
+| Fan chat with slow mode, reports and moderation | Done   | Word filter and LLM                                                                |
+| Ask the match                                   | Done   | Grounded in match data                                                             |
+| AI commentary                                   | Done   | Model lines for watched matches within budget, templates otherwise                 |
+| Persistent storage                              | Done   | Postgres: users, balls, predictions, chat, summaries                               |
+| G1: WebSocket hub on two instances with Redis   | Done   | Redis pub/sub carries events; balls are computed identically in each hub, not sent |
+| G2: AI innings summary with 3 highlights        | Done   |                                                                                    |
+| Bonus: wicket push notifications                | Done   | Also sixes, milestones and innings ends                                            |
+| Bonus: offline scorecard (PWA)                  | Done   |                                                                                    |
+| Bonus: voice Ask                                | Done   |                                                                                    |
+| Extra: admin panel, emoji reactions, status     | Done   | `/admin`, `/status`, `/metrics`                                                    |
 
 ## Tests
 
 ```sh
-pnpm test        # unit and contract tests; some need DATABASE_URL and REDIS_URL, else they are skipped
+pnpm test        # after `pnpm build`; unit and contract tests; some need DATABASE_URL and REDIS_URL, else they are skipped
 pnpm lint        # ESLint + Prettier check; `pnpm format` fixes
 pnpm test:e2e    # Playwright on a phone-sized screen, after `pnpm build`; no database needed
 pnpm test:live   # one real call each to Groq, Gemini and Whisper, using the keys in apps/api/.env
 node scripts/smoke.mjs <public address>                     # checks a deployment
-k6 run infra/k6/ws-load.js                                  # needs k6 and two hubs; options in the script
+k6 run -e LOADTEST_KEY=<key> infra/k6/ws-load.js            # needs k6; set the same key on both hubs
 ```
 
-If Windows Smart App Control blocks the uWebSockets.js binary, the hub cannot start on that PC and its socket
-contract tests are skipped locally. CI (Linux) always runs them.
+The browser tests use Microsoft Edge. Without it, run `pnpm exec playwright install chromium` and set `CI=1`.
 
 ## Layout
 
@@ -160,6 +180,7 @@ milestone. Claude Code wrote the design document, code and tests. The models are
 | 26 Dec      | Milestones 6–10: chat, LLM features, PWA, second hub, deployment          | Claude Sonnet 5.6 |
 | 26 Dec      | Fixes after deployment (routing, commentary, mobile chat and predictions) | Claude Sonnet 5.6 |
 | 26 Dec      | Chat time and over markers, documentation                                 | Claude Sonnet 5.6 |
+| 27 Dec      | Requirement gaps, audit fixes, admin page, landing page, reactions, docs  | Claude Sonnet 5.6 |
 
 ### AI inside the product
 

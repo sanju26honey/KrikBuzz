@@ -1,5 +1,4 @@
-# Local Redis + Postgres for development. Per ARCHITECTURE decision 73 this runs on the devbox (the other
-# Windows machine on the LAN) through an SSH Docker context; API, hubs and web run as local Node processes.
+# Local Redis + Postgres for development. API, hubs and web run as Node processes (`pnpm dev`).
 name: krikbuzz
 
 services:
