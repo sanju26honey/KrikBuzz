@@ -30,7 +30,9 @@ export function SignIn({ purpose = 'predict', offline = false }: { purpose?: str
     const form = Object.fromEntries(new FormData(event.currentTarget));
     const parsed = (joining ? SignupRequest : LoginRequest).safeParse(form);
     if (!parsed.success) {
-      setError(joining ? 'Enter a name, a real email and at least 8 characters.' : 'Check your email.');
+      setError(
+        joining ? 'Enter a name, a real email and at least 8 characters.' : 'Enter your email and password.',
+      );
       return;
     }
     setBusy(true);

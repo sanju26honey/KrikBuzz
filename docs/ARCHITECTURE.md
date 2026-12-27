@@ -113,7 +113,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 86 | Voice upload | `POST /api/matches/:id/ask/voice` takes the raw recording (`audio/*`, ≤1 MB, client stops at 15 s) → `{question, answer}`; 5/min and 20/day per fan, Whisper `whisper-large-v3-turbo` under its own governor budget (`GROQ_WHISPER_RPM`/`RPD`). The browser switches to recording if its recognition has no service |
 | 87 | Offline shell | Serwist precaches the built assets and the pages of the three matches; match data comes only from IndexedDB (the service worker caches no API answers). Off in `next dev`: test with `pnpm build` + `next start` |
 | 88 | Alerts over the open match | The service worker skips them (decision 30), except on Apple's push service: Safari revokes the subscription of a worker that receives pushes without showing them |
-| 89 | Fan's address | The router sends it as `X-Client-IP`, trusted only with a valid `X-Edge-Key`: Cloudflare overwrites `CF-Connecting-IP` between a Worker and another zone, which would have put every fan in one rate-limit bucket. Hubs enforce the key, the 50-socket cap and the `Origin` check |
+| 89 | Fan's address | The router sends it as `X-Client-IP`, trusted only with a valid `X-Edge-Key`: Cloudflare overwrites `CF-Connecting-IP` between a Worker and another zone, which would have put every fan in one rate-limit bucket. Hubs enforce the key, the 200-socket cap and the `Origin` check |
 | 90 | `/status` and `/metrics` | The page reads `GET /api/status` (public); the API asks each hub in `HUB_URLS` for its `/status`. Each service serves its own Prometheus `/metrics`; through the router they are `/metrics`, `/metrics/hub-a`, `/metrics/hub-b` (counts and timings only, no personal data) |
 | 91 | Latency samples | Network: every pong (one per socket per 20 s is cheap, and 1 in 20 would mean no data with few fans). Paint: every client reports every 20th delivery. Histograms are a small log-bucketed class of our own (20% steps), not the HDR library. Updates decision 26 |
 | 92 | Hub runtime | The hubs run on Render from `apps/hub/Dockerfile` (Debian 13): uWebSockets.js needs glibc 2.38 and Render's native Node runtime is Debian 12. The API stays on the native runtime |
@@ -314,7 +314,7 @@ Rate limits run in-process per instance (no Upstash cost).
   messages ≤1 KB and only `pong`, `ack`, reactions accepted.
 - Ask: system prompt confined to cricket and this match's data, no tools, answers ≤300 tokens.
 - Passwords bcrypt cost 10; admin seeded from env; signups with admin emails refused; 100 signups/IP/hour;
-  disposable email domains blocked; Ask 10/min + 100/day per user; 200 WebSockets per IP (`LOADTEST_KEY` bypass).
+  disposable email domains blocked; 30 sign-in tries per email and IP per 15 minutes; names pass the chat word filter; Ask 10/min + 100/day per user; 200 WebSockets per IP (`LOADTEST_KEY` bypass).
 - Client IP for limits comes from the Worker's `X-Client-IP` (its copy of `CF-Connecting-IP`, decision 89), trusted only
   alongside a valid `X-Edge-Key`.
 

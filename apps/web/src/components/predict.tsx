@@ -51,6 +51,8 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
   const queue = useRef(Promise.resolve());
   const taps = useRef(0);
   const [error, setError] = useState('');
+  /** Kept apart from `error`: a list that did not load is not a pick that was not saved. */
+  const [loadFailed, setLoadFailed] = useState(false);
   const token = session?.token;
   const offline = state.connection === 'offline';
   // A chosen over that has since started falls back to the next one.
@@ -66,11 +68,14 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
     const request = ++asked.current;
     try {
       const answer = await fetchMyPredictions(matchId, token);
-      if (request === asked.current) setMine(answer);
+      if (request !== asked.current) return;
+      setMine(answer);
+      setLoadFailed(false);
     } catch (failure) {
-      fail(failure);
+      if (failure instanceof ApiFailure && failure.status === 401) setSession(null);
+      else if (request === asked.current) setLoadFailed(true);
     }
-  }, [matchId, token, fail]);
+  }, [matchId, token]);
 
   useEffect(() => {
     if (refresh !== undefined) void load();
@@ -190,6 +195,11 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
             Not saved. {error}
           </p>
         )}
+        {loadFailed && !offline && (
+          <p role="alert" className="text-destructive text-sm font-medium">
+            Couldn&apos;t load your picks. Trying again after the next over.
+          </p>
+        )}
       </section>
 
       {picks.length > 0 && (
@@ -245,6 +255,7 @@ function Leaderboard({ matchId, refresh }: { matchId: string; refresh?: string }
   const session = useSession();
   const [scope, setScope] = useState<LeaderboardScope>('match');
   const [board, setBoard] = useState<LeaderboardResponse>();
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (refresh === undefined) return;
@@ -254,10 +265,14 @@ function Leaderboard({ matchId, refresh }: { matchId: string; refresh?: string }
       if (!gone.signal.aborted && saved) setBoard(saved);
       try {
         const fresh = await fetchLeaderboard(matchId, scope);
-        if (!gone.signal.aborted) setBoard(fresh);
+        if (!gone.signal.aborted) {
+          setBoard(fresh);
+          setFailed(false);
+        }
         await saveLeaderboard(matchId, fresh);
       } catch {
         // Offline: the saved board stays.
+        if (!gone.signal.aborted) setFailed(true);
       }
     })();
     return () => {
@@ -286,7 +301,9 @@ function Leaderboard({ matchId, refresh }: { matchId: string; refresh?: string }
         ))}
       </div>
       {entries === undefined ? (
-        <p className="text-muted-foreground py-4 text-center">Loading.</p>
+        <p className="text-muted-foreground py-4 text-center">
+          {failed ? "Couldn't load the leaderboard. Trying again after the next over." : 'Loading.'}
+        </p>
       ) : entries.length === 0 ? (
         <p className="text-muted-foreground py-4 text-center">No points yet.</p>
       ) : (

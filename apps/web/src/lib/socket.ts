@@ -7,6 +7,8 @@ const BASE_DELAY_MS = 500;
 const MAX_DELAY_MS = 10_000;
 /** The hub pings every 20 s, so longer silence means the link is dead. */
 const SILENCE_MS = 35_000;
+/** On waking or changing network, a socket quiet this long is replaced: balls normally come every few seconds. */
+const STALE_MS = 8000;
 
 export interface SocketOptions {
   matchId: string;
@@ -45,6 +47,7 @@ export function openSocket(options: SocketOptions): () => void {
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let attempts = 0;
   let stopped = false;
+  let lastHeard = 0;
 
   const drop = (): void => {
     clearTimeout(watchdog);
@@ -64,6 +67,7 @@ export function openSocket(options: SocketOptions): () => void {
   };
 
   const alive = (): void => {
+    lastHeard = Date.now();
     clearTimeout(watchdog);
     watchdog = setTimeout(later, SILENCE_MS);
   };
@@ -115,7 +119,8 @@ export function openSocket(options: SocketOptions): () => void {
   }
 
   const wake = (): void => {
-    if (globalThis.document.visibilityState === 'hidden' || socket?.readyState === 1) return;
+    if (globalThis.document.visibilityState === 'hidden') return;
+    if (socket?.readyState === 1 && Date.now() - lastHeard < STALE_MS) return;
     attempts = 0;
     connect();
   };
