@@ -3,6 +3,8 @@
 @import '@fontsource-variable/archivo/wdth.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* Opened from the Home Screen: a fan who installed the app wants the scores, not the front page. */
+@custom-variant installed (@media (display-mode: standalone));
 
 :root {
   color-scheme: light;
@@ -29,7 +31,8 @@
   --wicket: #b3261e;
 }
 
-.dark {
+/* A page marked `data-light` (the front page) stays light whatever the fan's theme is. */
+.dark:not(:has([data-light])) {
   color-scheme: dark;
   --background: #0d141d;
   --foreground: #e8eef5;
@@ -49,6 +52,11 @@
   --border: #2b3a4c;
   --input: #3a4c61;
   --ring: #9cc7f0;
+}
+
+/* `next-themes` writes the scheme inline on `html`, so scrollbars and controls need this to match. */
+:root:has([data-light]) {
+  color-scheme: light !important;
 }
 
 @theme inline {

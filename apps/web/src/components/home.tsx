@@ -1,9 +1,15 @@
 'use client';
 
 import type { MatchSummary, ServerMessage } from '@krikbuzz/contracts';
-import { CaretRightIcon } from '@phosphor-icons/react';
+import {
+  BellRingingIcon,
+  CaretRightIcon,
+  ChatCircleIcon,
+  QuestionIcon,
+  TargetIcon,
+} from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchMatches } from '@/lib/api';
@@ -12,9 +18,26 @@ import { oversText } from '@/lib/innings';
 import { openSocket } from '@/lib/socket';
 import { teamColours } from '@/lib/teams';
 import { cn } from '@/lib/utils';
+import { Failover } from './failover';
+import { Film } from './film';
 import { Settings } from './settings';
 
 type Lobby = Extract<ServerMessage, { type: 'lobby' }>['matches'][number];
+/** The last boundary or wicket of a match; `ball` restarts the flip when the next one arrives. */
+type Flip = { word: 'FOUR' | 'SIX' | 'OUT'; key: string };
+
+/** What the one ball between two lobby messages did, when there was exactly one. */
+function flipFor(before: Lobby, after: Lobby): Flip | undefined {
+  const { runs, wickets, legalBalls } = after.score;
+  const balls = legalBalls - before.score.legalBalls;
+  if (before.innings !== after.innings || balls < 0 || balls > 1) return;
+  const key = `${legalBalls}-${runs}-${wickets}`;
+  // A wicket can fall on a wide or a no-ball, which adds no legal ball.
+  if (wickets > before.score.wickets) return { word: 'OUT', key };
+  if (balls !== 1) return;
+  if (runs - before.score.runs === 4) return { word: 'FOUR', key };
+  if (runs - before.score.runs === 6) return { word: 'SIX', key };
+}
 
 /** The match list from REST (names, who is batting), with scores kept current by the lobby socket. */
 function useMatches() {
@@ -22,6 +45,7 @@ function useMatches() {
   const [lobby, setLobby] = useState<Record<string, Lobby>>({});
   const [failed, setFailed] = useState(false);
   const [stale, setStale] = useState(false);
+  const [flips, setFlips] = useState<Record<string, Flip>>({});
 
   const refresh = useCallback(async () => {
     try {
@@ -55,24 +79,30 @@ function useMatches() {
           const before = seen.get(m.id);
           return before && (before.innings !== m.innings || m.score.legalBalls < before.score.legalBalls);
         });
+        const landed = message.matches.flatMap((m) => {
+          const before = seen.get(m.id);
+          const flip = before && flipFor(before, m);
+          return flip ? [[m.id, flip] as const] : [];
+        });
+        if (landed.length) setFlips((now) => ({ ...now, ...Object.fromEntries(landed) }));
         message.matches.forEach((m) => seen.set(m.id, m));
         if (changed) void refresh();
       },
     });
   }, [refresh]);
 
-  return { matches, lobby, failed, stale, refresh };
+  return { matches, lobby, flips, failed, stale, refresh };
 }
 
 function MatchLink({
   match,
   live,
-  featured,
+  flip,
   stale,
 }: {
   match: MatchSummary;
   live: Lobby | undefined;
-  featured: boolean;
+  flip: Flip | undefined;
   stale: boolean;
 }) {
   const { state, teamA, teamB } = match;
@@ -94,40 +124,109 @@ function MatchLink({
   return (
     <Link
       href={`/match/${match.id}`}
-      className={cn('block overflow-hidden rounded-2xl', featured ? 'p-5' : 'p-4')}
+      className="relative flex h-full flex-col justify-center overflow-hidden rounded-[1.25rem] px-4 py-3 focus-visible:-outline-offset-4 focus-visible:outline-white"
       style={{ background: board, color: ink }}
     >
       <span className="flex items-center justify-between gap-3 text-sm font-semibold">
         <span>{statusText}</span>
         <CaretRightIcon className="size-5" aria-hidden />
       </span>
-      <span className={cn('mt-1 block font-bold', featured ? 'text-xl' : 'text-base')}>
+      <span className="block text-base leading-snug font-bold">
         {teamA.name} v {teamB.name}
       </span>
       {score && (
-        <span className="mt-2 flex items-end justify-between gap-3">
-          <span className={cn('score-type leading-none', featured ? 'text-7xl' : 'text-5xl')}>
+        <span className="mt-1 flex items-end justify-between gap-3">
+          <span className="score-type text-5xl leading-none xl:text-6xl">
             {score.runs}/{score.wickets}
           </span>
-          <span className="pb-1 text-right text-sm font-medium">
+          <span className="pb-0.5 text-right text-sm font-medium">
             {batting.short} batting, {oversText(score.legalBalls)} ov
             {score.target !== undefined && <span className="block">Target {score.target}</span>}
           </span>
+        </span>
+      )}
+      {flip && (
+        <span
+          key={flip.key}
+          aria-hidden
+          className={cn(
+            'board-flip score-type absolute inset-0 grid place-items-center text-6xl text-white motion-reduce:hidden',
+            flip.word === 'OUT' ? 'bg-wicket' : flip.word === 'SIX' ? 'bg-six' : 'bg-four',
+          )}
+        >
+          {flip.word}
         </span>
       )}
     </Link>
   );
 }
 
+const STANDALONE = '(display-mode: standalone)';
+
+/** The `installed:` styles do the hiding; this only hands the installed app back its dark theme. */
+const useInstalled = () =>
+  useSyncExternalStore(
+    (changed) => {
+      const query = matchMedia(STANDALONE);
+      query.addEventListener('change', changed);
+      return () => {
+        query.removeEventListener('change', changed);
+      };
+    },
+    () => matchMedia(STANDALONE).matches,
+    () => false,
+  );
+
+const EXTRAS = [
+  {
+    tab: 'predict',
+    Icon: TargetIcon,
+    name: 'Predict',
+    text: 'Call the runs in an over before it starts. A right pick earns 10 points, the range next to it 3.',
+  },
+  { tab: 'chat', Icon: ChatCircleIcon, name: 'Chat', text: 'Talk the match through with other fans.' },
+  { tab: 'ask', Icon: QuestionIcon, name: 'Ask', text: 'Ask about the match, typed or spoken.' },
+  {
+    tab: 'live',
+    Icon: BellRingingIcon,
+    name: 'Take it with you',
+    text: 'Add it to your Home Screen from the browser menu. A saved scorecard opens with no signal, and alerts tell you about wickets.',
+  },
+];
+
 export function Home() {
-  const { matches, lobby, failed, stale, refresh } = useMatches();
+  const { matches, lobby, flips, failed, stale, refresh } = useMatches();
+  const installed = useInstalled();
+  const featured = `/match/${matches[0]?.id ?? 'demo'}`;
+
   return (
-    <>
-      <header className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <h1 className="score-type text-3xl">KrikBuzz Live</h1>
-        <Settings />
+    <div className="bg-background text-foreground min-h-dvh" data-light={installed ? undefined : ''}>
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6">
+        <p className="score-type installed:hidden flex h-11 items-center text-2xl">KrikBuzz Live</p>
+        <h1 className="score-type installed:block hidden text-3xl">KrikBuzz Live</h1>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/status"
+            className="text-muted-foreground inline-flex h-11 items-center text-sm underline"
+          >
+            Server status
+          </Link>
+          <span className="installed:inline hidden">
+            <Settings />
+          </span>
+        </div>
       </header>
-      <main className="mx-auto max-w-3xl px-3 pt-3 pb-10">
+
+      <main className="mx-auto max-w-6xl px-3 pb-6 sm:px-6">
+        <div className="installed:hidden px-1 pt-2 pb-4 sm:px-0 lg:pt-4">
+          <h1 className="score-type text-[2.5rem] leading-[0.95] text-balance sm:text-5xl lg:text-6xl">
+            Six? Out? <span className="text-primary">KrikBuzz Live saw it.</span>
+          </h1>
+          <p className="text-muted-foreground mt-2 text-base lg:text-lg">
+            Ball-by-ball cricket that stays live when a server stops. No sign-up to watch.
+          </p>
+        </div>
+
         {stale && !failed && (
           <p role="status" className="bg-secondary mb-3 rounded-xl px-3 py-2 text-sm font-medium">
             Reconnecting. These scores may be out of date.
@@ -144,29 +243,94 @@ export function Home() {
             </Button>
           </div>
         )}
-        {matches.length === 0 ? (
-          !failed && (
-            <div className="space-y-3" role="status" aria-label="Loading matches">
-              <Skeleton className="h-48 rounded-2xl" />
-              <Skeleton className="h-36 rounded-2xl" />
-            </div>
-          )
-        ) : (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {matches.map((match, i) => (
-              <li key={match.id} className={i === 0 ? 'sm:col-span-2' : undefined}>
-                <MatchLink match={match} live={lobby[match.id]} featured={i === 0} stale={stale || failed} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <Link
-          href="/status"
-          className="text-muted-foreground mt-4 inline-flex h-11 items-center text-sm underline"
+
+        {/* One scoreboard: the film is its screen, the live matches are its boards. */}
+        <div
+          className={cn(
+            'bg-primary installed:bg-transparent installed:p-0 grid gap-1 rounded-3xl p-1',
+            // With nothing to show and no server, the film has the wall to itself.
+            !(failed && matches.length === 0) &&
+              'installed:grid-cols-1 lg:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]',
+          )}
         >
-          Server status
-        </Link>
+          <div className="installed:hidden">
+            <Film />
+          </div>
+          {matches.length > 0 ? (
+            <ul aria-label="Matches" className="flex flex-col gap-1">
+              {matches.map((match) => (
+                <li key={match.id} className="min-h-28 flex-1">
+                  <MatchLink
+                    match={match}
+                    live={lobby[match.id]}
+                    flip={flips[match.id]}
+                    stale={stale || failed}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !failed && (
+              <div className="flex flex-col gap-1" role="status" aria-label="Loading matches">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton
+                    key={i}
+                    className="bg-card/20 installed:bg-muted min-h-28 flex-1 rounded-[1.25rem]"
+                  />
+                ))}
+              </div>
+            )
+          )}
+        </div>
+
+        <div className="installed:hidden space-y-20 px-1 pt-20 pb-4 sm:px-0">
+          <Failover />
+
+          <section aria-labelledby="extras" className="grid gap-6 lg:grid-cols-2 lg:gap-12">
+            <h2 id="extras" className="score-type text-4xl text-balance sm:text-5xl">
+              More to do between balls.
+            </h2>
+            <ul className="divide-y border-y">
+              {EXTRAS.map(({ tab, Icon, name, text }) => (
+                <li key={name}>
+                  <Link
+                    href={`${featured}?tab=${tab}`}
+                    className="hover:bg-accent flex items-center gap-4 px-2 py-4"
+                  >
+                    <Icon className="text-primary size-7 shrink-0" aria-hidden />
+                    <span className="flex-1">
+                      <span className="block font-bold">{name}</span>
+                      <span className="text-muted-foreground block text-sm">{text}</span>
+                    </span>
+                    <CaretRightIcon className="size-5 shrink-0" aria-hidden />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="bg-primary text-primary-foreground flex flex-wrap items-center justify-between gap-5 rounded-3xl p-6 sm:p-10">
+            <h2 className="score-type text-4xl sm:text-5xl">The match is still going.</h2>
+            <Button
+              asChild
+              className="bg-card text-foreground hover:bg-card/90 h-12 rounded-xl px-6 text-base"
+            >
+              <Link href={featured}>Open the live match</Link>
+            </Button>
+          </section>
+        </div>
       </main>
-    </>
+
+      <footer className="installed:hidden text-muted-foreground mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm sm:px-6">
+        <p>The league is invented and its matches are simulated.</p>
+        <p>
+          Built by Sanju (
+          <a href="https://sanju26.in" className="underline">
+            sanju26.in
+          </a>
+          )
+        </p>
+      </footer>
+    </div>
   );
 }
