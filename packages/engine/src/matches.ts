@@ -33,7 +33,7 @@ export function defaultMatches(options: MatchOptions = {}): MatchConfig[] {
     seed,
   });
   return [
-    match('demo', TEAMS.pune, TEAMS.kochi, 1001),
+    match('demo', TEAMS.bangalore, TEAMS.kochi, 1001),
     match('jai-che', TEAMS.jaipur, TEAMS.chennai, 2002),
     match('kol-del', TEAMS.kolkata, TEAMS.delhi, 3003),
   ];

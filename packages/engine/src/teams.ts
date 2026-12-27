@@ -25,10 +25,10 @@ function team(id: string, name: string, short: string, teamNo: number, surnames:
 }
 
 export const TEAMS = {
-  pune: team(
-    'pune',
-    'Pune Pythons',
-    'PUN',
+  bangalore: team(
+    'bangalore',
+    'Bangalore Bulls',
+    'BLR',
     1,
     'Kale Joshi Gokhale Pawar Jadhav Shinde Deshmukh Patil Bhosale More Sathe',
   ),

@@ -12,7 +12,7 @@ export interface MatchEvent {
   /** Heads the notification when this is the only event. */
   label: string;
   text: string;
-  /** `PUN 120/6`, after the delivery. */
+  /** `BLR 120/6`, after the delivery. */
   score: string;
 }
 

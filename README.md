@@ -87,10 +87,10 @@ curl -X POST http://localhost:8080/api/auth/signup -H "content-type: application
   -d '{"email":"fan@krikbuzz.test","password":"fan-local-pass","name":"Test Fan"}'
 ```
 
-| Role  | Email                 | Password           | Where it comes from                                                                   |
-| ----- | --------------------- | ------------------ | ------------------------------------------------------------------------------------- |
-| Fan   | `fan@krikbuzz.test`   | `fan-local-pass`   | The signup call above                                                                 |
-| Admin | `admin@krikbuzz.test` | `admin-local-pass` | Uncomment `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `apps/api/.env`, then restart the API |
+| Role  | Email                | Password               | Where it comes from                                                                   |
+| ----- | -------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
+| Fan   | `fan@krikbuzz.test`  | `fan-local-pass`       | The signup call above                                                                 |
+| Admin | `admin@krikbuzz.com` | `ABCDEFGHIJ1234567890` | Uncomment `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `apps/api/.env`, then restart the API |
 
 These are for local use. The live site has its own database: sign up there for a fan account. Its admin password
 is set on the host and is not in this repository.
