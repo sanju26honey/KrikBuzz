@@ -27,6 +27,7 @@ import { Ask } from './ask';
 import { Chat } from './chat';
 import { Feed } from './feed';
 import { Predict } from './predict';
+import { ReactionBar } from './reactions';
 import { CompactScore, Scoreboard } from './scoreboard';
 import { Scorecard } from './scorecard';
 import { Settings, useAnnounceAll } from './settings';
@@ -55,6 +56,7 @@ function useLiveMatch(matchId: string) {
     retry: match.retry,
     chat: match.chat,
     addSummaries: match.addSummaries,
+    react: match.react,
   };
 }
 
@@ -110,7 +112,7 @@ function StatusNote({ view }: { view: MatchView }) {
 }
 
 export function MatchScreen({ matchId }: { matchId: string }) {
-  const { state, retry, chat, addSummaries } = useLiveMatch(matchId);
+  const { state, retry, chat, addSummaries, react } = useLiveMatch(matchId);
   const view = useMemo(() => viewOf(state), [state]);
   const [tab, setTab] = useState<Tab>('live');
   const [compact, setCompact] = useState(false);
@@ -226,6 +228,14 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                 </div>
                 <div ref={boardEnd} className="scroll-mt-14" />
                 <StatusNote view={view} />
+                <div className={cn('lg:mx-auto lg:max-w-2xl', chatting && 'max-lg:hidden')}>
+                  <ReactionBar
+                    ball={view.feed[0]}
+                    reactions={state.reactions}
+                    disabled={state.connection !== 'live'}
+                    onReact={react}
+                  />
+                </div>
                 <div className={cn('empty:hidden lg:mx-auto lg:max-w-2xl', chatting && 'max-lg:hidden')}>
                   <Alerts matchId={matchId} offline={offline} />
                 </div>
@@ -253,7 +263,7 @@ export function MatchScreen({ matchId }: { matchId: string }) {
                   >
                     <div className="space-y-4">
                       {latest && <SummaryCard {...latest} />}
-                      <Feed key={view.feed[0]?.editionId} feed={view.feed} />
+                      <Feed key={view.feed[0]?.editionId} feed={view.feed} reactions={state.reactions} />
                     </div>
                   </TabsContent>
                   <TabsContent

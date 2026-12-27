@@ -3,10 +3,13 @@ import type {
   Ball,
   ChatHistoryResponse,
   ChatMessage,
+  ClientMessage,
   InningsSummary,
   MatchState,
   MatchSummary,
   PredictionBucket,
+  ReactionCounts,
+  ReactionEmoji,
   ServerMessage,
   TeamRef,
 } from '@krikbuzz/contracts';
@@ -32,6 +35,8 @@ const RESUME_MS = 15 * 60 * 1000;
 const MAX_IN_MEMORY = 900;
 /** Rewritten commentary lines remembered, so a later refetch does not bring the template back. */
 const MAX_LINES = 200;
+/** Balls whose reaction totals are remembered. */
+const MAX_REACTED = 200;
 
 export interface LiveState {
   matchId: string;
@@ -49,6 +54,8 @@ export interface LiveState {
   /** Counts settlements announced, so the picks and the board are fetched again. */
   results: number;
   chat: ChatState;
+  /** Fans' emoji taps, by `seq`; only what arrived while the page was open. */
+  reactions: Record<number, ReactionCounts>;
   /** Innings summaries, by `{editionId}/{innings}`. */
   summaries: Record<string, InningsSummary>;
   /** The wait between two chat messages; 0 when slow mode is off. */
@@ -88,6 +95,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     crowd: {},
     results: 0,
     chat: emptyChat,
+    reactions: {},
     summaries: {},
     slowSeconds: 0,
     connects: 0,
@@ -95,6 +103,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
 
   let epochId: number | undefined;
   let stopSocket: (() => void) | undefined;
+  let write: ((message: ClientMessage) => boolean) | undefined;
   let stopped = false;
   /** Counts starts and stops, so a start that was overtaken opens no socket. */
   let run = 0;
@@ -183,7 +192,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     unsaved = [];
     failedFrom = undefined;
     lines.clear();
-    store.setState({ balls: [], battingFirst: {}, historyFailed: false, summaries: {} });
+    store.setState({ balls: [], battingFirst: {}, historyFailed: false, summaries: {}, reactions: {} });
     void wipeMatch(matchId);
   };
 
@@ -250,6 +259,13 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
       case 'slow_mode':
         store.setState({ slowSeconds: message.seconds });
         break;
+      case 'reactions':
+        store.setState((s) => {
+          // Number keys come out in ascending order, so the last ones are the newest balls.
+          const kept = Object.entries({ ...s.reactions, [message.seq]: message.counts }).slice(-MAX_REACTED);
+          return { reactions: Object.fromEntries(kept) };
+        });
+        break;
       default:
         break;
     }
@@ -284,6 +300,9 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
       onStatus: (connection) => {
         store.setState({ connection });
       },
+      bind: (send) => {
+        write = send;
+      },
     });
   };
 
@@ -310,6 +329,7 @@ export function createLiveMatch(matchId: string, deps: Deps = defaults) {
     store,
     chat,
     addSummaries,
+    react: (seq: number, emoji: ReactionEmoji) => write?.({ type: 'react', seq, emoji }),
     start: () => void start(),
     /** Fetches the edition's earlier balls again after a failure. */
     retry: () => {

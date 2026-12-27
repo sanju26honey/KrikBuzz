@@ -6,6 +6,7 @@ import { type Client, Hub, type HubOptions } from './hub.js';
 import { hubMetrics } from './metrics.js';
 
 const PING_MS = 20_000;
+const REACTIONS_MS = 1000;
 
 interface SocketData {
   query: WsQuery | null;
@@ -143,12 +144,17 @@ export async function startServer(port: number, options: ServerOptions): Promise
     hub.ping();
   }, PING_MS);
 
+  const reactor = setInterval(() => {
+    hub.flushReactions();
+  }, REACTIONS_MS);
+
   return {
     port: uWS.us_socket_local_port(socket),
     hub,
     stop: () => {
       clearTimeout(timer);
       clearInterval(pinger);
+      clearInterval(reactor);
       app.close();
     },
   };

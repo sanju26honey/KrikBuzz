@@ -1,5 +1,11 @@
 /** A `/ws` connection that keeps itself open: backoff with full jitter, silence watchdog, instant retry. */
-import { LIMITS, type ServerMessage, ServerMessage as Schema, WS_CLOSE } from '@krikbuzz/contracts';
+import {
+  type ClientMessage,
+  LIMITS,
+  type ServerMessage,
+  ServerMessage as Schema,
+  WS_CLOSE,
+} from '@krikbuzz/contracts';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting' | 'offline' | 'rejected';
 
@@ -16,6 +22,8 @@ export interface SocketOptions {
   since: () => number | undefined;
   onMessage: (message: ServerMessage) => void;
   onStatus: (status: Connection) => void;
+  /** Given a way to write to whichever socket is open; false when none is. */
+  bind?: (send: (message: ClientMessage) => boolean) => void;
   url?: string;
   create?: (url: string) => WebSocket;
 }
@@ -131,6 +139,12 @@ export function openSocket(options: SocketOptions): () => void {
   globalThis.addEventListener('online', wake);
   globalThis.addEventListener('offline', lost);
   globalThis.document.addEventListener('visibilitychange', wake);
+
+  options.bind?.((message) => {
+    if (socket?.readyState !== 1) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  });
 
   // With no network at all there is nothing to wait for before saying so.
   options.onStatus(globalThis.navigator.onLine ? 'connecting' : 'offline');

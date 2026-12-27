@@ -1,6 +1,6 @@
 'use client';
 
-import type { Ball } from '@krikbuzz/contracts';
+import { type Ball, REACTION_EMOJIS, type ReactionCounts } from '@krikbuzz/contracts';
 import { ArrowUpIcon } from '@phosphor-icons/react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -28,7 +28,7 @@ function byOver(feed: readonly Ball[]): Over[] {
   return overs;
 }
 
-const Row = memo(function Row({ ball }: { ball: Ball }) {
+const Row = memo(function Row({ ball, counts }: { ball: Ball; counts: ReactionCounts | undefined }) {
   const event = ballEvent(ball);
   return (
     <li
@@ -44,6 +44,12 @@ const Row = memo(function Row({ ball }: { ball: Ball }) {
         <p className="text-muted-foreground mt-0.5 text-sm">
           {ball.over - 1}.{ball.ball}
           {ball.freeHit ? ', free hit' : ''}
+          {counts &&
+            REACTION_EMOJIS.filter((emoji) => counts[emoji] > 0).map((emoji) => (
+              <span key={emoji} className="ml-3 tabular-nums">
+                {emoji} {counts[emoji]}
+              </span>
+            ))}
         </p>
       </div>
     </li>
@@ -54,7 +60,7 @@ const Row = memo(function Row({ ball }: { ball: Ball }) {
  * Newest first. Once the reader scrolls into it, the list holds still and counts what arrived instead of
  * pushing their place down the page.
  */
-export function Feed({ feed }: { feed: Ball[] }) {
+export function Feed({ feed, reactions }: { feed: Ball[]; reactions: Record<number, ReactionCounts> }) {
   const top = useRef<HTMLDivElement>(null);
   const [heldAt, setHeldAt] = useState<number>();
   const [limit, setLimit] = useState(FIRST_PAGE);
@@ -120,7 +126,7 @@ export function Feed({ feed }: { feed: Ball[] }) {
             </h3>
             <ol className="bg-card divide-y overflow-hidden rounded-xl border">
               {balls.map((ball) => (
-                <Row key={ball.seq} ball={ball} />
+                <Row key={ball.seq} ball={ball} counts={reactions[ball.seq]} />
               ))}
             </ol>
           </section>

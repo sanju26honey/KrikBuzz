@@ -15,3 +15,4 @@ export {
   type TimelinePublisher,
 } from './timeline.js';
 export * from './metrics.js';
+export * from './reactions.js';

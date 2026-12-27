@@ -81,11 +81,22 @@ export const PredictionResultMsg = z.object({
   void: z.boolean(),
 });
 
+export const ReactionCounts = z.record(ReactionEmoji, z.number().int().nonnegative());
+export type ReactionCounts = z.infer<typeof ReactionCounts>;
+
+/** The total of every hub's taps on one ball. */
 export const ReactionsMsg = z.object({
   type: z.literal('reactions'),
   seq: Seq,
-  counts: z.record(ReactionEmoji, z.number().int().nonnegative()),
+  counts: ReactionCounts,
 });
+
+/** Hub to hubs over Redis: the sender's own counts, so hearing one twice changes nothing. */
+export const HubReactionsMsg = z.object({
+  hubId: z.string(),
+  balls: z.array(z.object({ seq: Seq, counts: ReactionCounts })).max(100),
+});
+export type HubReactionsMsg = z.infer<typeof HubReactionsMsg>;
 
 export const InningsSummaryMsg = InningsSummary.extend({ type: z.literal('innings_summary') });
 
