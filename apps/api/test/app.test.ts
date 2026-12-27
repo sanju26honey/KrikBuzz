@@ -8,7 +8,7 @@ import {
 } from '@krikbuzz/contracts';
 import { defaultMatches } from '@krikbuzz/engine';
 import { describe, expect, it } from 'vitest';
-import { buildApp, SIGNUPS_PER_HOUR } from '../src/app.js';
+import { buildApp, LOGINS_PER_QUARTER_HOUR, SIGNUPS_PER_HOUR } from '../src/app.js';
 import { Auth } from '../src/auth.js';
 import { ChatService } from '../src/chat-service.js';
 import { MatchService } from '../src/match-service.js';
@@ -92,6 +92,19 @@ describe('health and auth', () => {
     const wrong = await t.post('/api/auth/login', { email: FAN.email, password: 'nope' });
     expect([wrong.statusCode, code(wrong.json())]).toEqual([401, 'unauthorized']);
     expect((await t.post('/api/auth/login', { email: 'x@y.test', password: 'nope' })).statusCode).toBe(401);
+  });
+
+  it('refuses a name the chat would block', async () => {
+    const t = await setup();
+    const res = await t.post('/api/auth/signup', { ...FAN, name: 'you suck' });
+    expect(res.statusCode).toBe(422);
+  });
+
+  it('limits sign-in attempts on one email', async () => {
+    const t = await setup();
+    const guess = () => t.post('/api/auth/login', { email: 'x@y.test', password: 'nope' });
+    for (let n = 0; n < LOGINS_PER_QUARTER_HOUR; n++) expect((await guess()).statusCode).toBe(401);
+    expect((await guess()).statusCode).toBe(429);
   });
 
   it('limits signups per hour from one address', async () => {

@@ -36,6 +36,8 @@ import type { VoiceService } from './voice-service.js';
 const HOUR_MS = 60 * 60 * 1000;
 export const SIGNUPS_PER_HOUR = 100;
 const PICKS_PER_MINUTE = 30;
+/** Sign-in tries for one email from one address: enough for a fan who forgot, not for guessing. */
+export const LOGINS_PER_QUARTER_HOUR = 30;
 const REPORTS_PER_MINUTE = 5;
 const PUSH_CHANGES_PER_MINUTE = 30;
 /** 15 s of speech is well under this in every format a browser records (section 10). */
@@ -102,6 +104,8 @@ export async function buildApp(options: AppOptions) {
   const { auth, matches, predictions, chat, ask, summaries, voice, push, status, edgeKey } = options;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 16 * 1024 });
   const signups = new RateLimiter(SIGNUPS_PER_HOUR, HOUR_MS, options.now);
+
+  const logins = new RateLimiter(LOGINS_PER_QUARTER_HOUR, HOUR_MS / 4, options.now);
 
   const picks = new RateLimiter(PICKS_PER_MINUTE, 60_000, options.now);
 
@@ -173,7 +177,13 @@ export async function buildApp(options: AppOptions) {
     }
     return auth.signup(body);
   });
-  app.post('/api/auth/login', (request) => auth.login(parse(LoginRequest, request.body)));
+  app.post('/api/auth/login', (request) => {
+    const body = parse(LoginRequest, request.body);
+    if (!logins.take(`${clientIp(request)} ${body.email}`)) {
+      throw new ApiError('rate_limited', 'too many sign-in attempts, try again later');
+    }
+    return auth.login(body);
+  });
 
   app.get('/api/matches', () => ({ matches: matches.list() }));
   app.get('/api/matches/:id/balls', (request) =>

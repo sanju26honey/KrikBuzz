@@ -2,6 +2,7 @@ import { type AuthResponse, JwtClaims, type LoginRequest, type SignupRequest } f
 import { compare, hash, truncates } from 'bcryptjs';
 import { jwtVerify, SignJWT } from 'jose';
 import { ApiError } from './errors.js';
+import { blockedReason, isAbusive } from './moderation.js';
 import type { Store, UserRecord } from './store.js';
 
 const BCRYPT_COST = 10;
@@ -42,6 +43,10 @@ export class Auth {
   async signup({ email, password, name }: SignupRequest): Promise<AuthResponse> {
     if (DISPOSABLE_DOMAINS.has(email.slice(email.lastIndexOf('@') + 1))) {
       throw new ApiError('bad_request', 'disposable email addresses are not accepted');
+    }
+    // The name is shown to everyone in chat and on the leaderboard.
+    if (blockedReason(name) !== undefined || (await isAbusive(name))) {
+      throw new ApiError('moderated', 'choose a different name');
     }
     if (truncates(password)) throw new ApiError('bad_request', 'password is longer than 72 bytes');
     const taken = new ApiError('conflict', 'email is already registered');

@@ -80,7 +80,9 @@ export class Hub {
 
   /** `query` is null when the upgrade's query string did not parse. */
   open(client: Client, query: WsQuery | null): void {
-    this.tick();
+    // A tick walks every socket, so a reconnect storm only pays for one when a ball is actually due.
+    const now = this.now();
+    if ([...this.feeds.values()].some((feed) => feed.engine.seqAt(now) > feed.head)) this.tick();
     if (query?.matchId === LOBBY_ID) {
       this.sessions.set(client, { client, matchId: LOBBY_ID });
       client.send(this.lobby());

@@ -27,11 +27,13 @@ const reason = (failure: unknown) =>
 function Messages({
   state,
   more,
+  empty,
   onTop,
   onReport,
 }: {
   state: LiveState;
   more: boolean;
+  empty: string;
   onTop: () => void;
   onReport: (message: ChatMessage) => void;
 }) {
@@ -88,9 +90,7 @@ function Messages({
         if (more && node.scrollTop < EDGE_PX) onTop();
       }}
     >
-      {messages.length === 0 && (
-        <p className="text-muted-foreground py-8 text-center">No messages yet. Say something.</p>
-      )}
+      {messages.length === 0 && <p className="text-muted-foreground py-8 text-center">{empty}</p>}
       <ul ref={list}>
         {messages.map((m, i) => {
           const section = chatSection(m.at, current);
@@ -279,6 +279,7 @@ export function Chat({ state, actions }: { state: LiveState; actions: Actions })
   const [failures, setFailures] = useState(0);
   /** The server has answered, so an empty list is real and may replace the saved copy. */
   const answered = useRef(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (refresh === undefined) return;
@@ -292,6 +293,7 @@ export function Chat({ state, actions }: { state: LiveState; actions: Actions })
         const page = await fetchChat(matchId);
         if (gone.signal.aborted) return;
         answered.current = true;
+        setLoaded(true);
         actions.latest(page, held);
         setMore(page.more);
       } catch {
@@ -347,6 +349,13 @@ export function Chat({ state, actions }: { state: LiveState; actions: Actions })
         <Messages
           state={state}
           more={more}
+          empty={
+            loaded
+              ? 'No messages yet. Say something.'
+              : failures > 0
+                ? "Couldn't load chat. Trying again."
+                : 'Loading chat.'
+          }
           onTop={() => {
             void loadOlder();
           }}

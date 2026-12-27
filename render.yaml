@@ -6,7 +6,7 @@ envVarGroups:
       # Copy this to the Worker: GitHub secret EDGE_KEY.
       - key: EDGE_KEY
         generateValue: true
-      # Lifts the 50-sockets-per-address cap for the load test.
+      # Lifts the 200-sockets-per-address cap for the load test.
       - key: LOADTEST_KEY
         generateValue: true
 

@@ -4,7 +4,7 @@
 //          -e EDGE_KEY=... -e LOADTEST_KEY=... infra/k6/ws-load.js
 //
 // EDGE_KEY is needed when the hubs require it (or point WS_URLS at the router, which adds it). LOADTEST_KEY
-// lifts the 50-sockets-per-address cap. Delivery time is arrival minus the hub's own stamp on the ball, so it
+// lifts the 200-sockets-per-address cap. Delivery time is arrival minus the hub's own stamp on the ball, so it
 // includes any difference between this machine's clock and the hub's: keep both on NTP.
 import { check } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
