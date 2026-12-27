@@ -1,6 +1,7 @@
 import {
   LIMITS,
   type HubStatus,
+  type ReactionCounts,
   LOBBY_ID,
   parseClientMessage,
   WS_CLOSE,
@@ -11,6 +12,7 @@ import {
 import { Histogram } from '@krikbuzz/core';
 import type { MatchConfig } from '@krikbuzz/engine';
 import { MatchFeed } from './feed.js';
+import { REACTION_BALLS, Reactions } from './reactions.js';
 
 /** What the hub needs from a WebSocket, so the delivery rules do not depend on the socket library. */
 export interface Client {
@@ -38,6 +40,8 @@ interface Session {
   acked?: number;
   /** The newest ball when the fan joined: anything up to it was replayed, so its paint time is not live. */
   joinedAt?: number;
+  /** When this socket's last reaction counted. */
+  reactedAt?: number;
 }
 
 export const SLOW_CONSUMER_BYTES = 1024 * 1024;
@@ -45,12 +49,15 @@ export const SLOW_CONSUMER_BYTES = 1024 * 1024;
 export const BACKLOG_PAUSE_BYTES = 256 * 1024;
 const BACKLOG_BATCH = 100;
 const MAX_WAIT_MS = 1000;
+/** One reaction per socket in this long (decision 72). */
+export const REACTION_GAP_MS = 1000;
 
 export const matchTopic = (matchId: string): string => `m:${matchId}`;
 
 export class Hub {
   private readonly feeds = new Map<string, MatchFeed>();
   private readonly sessions = new Map<Client, Session>();
+  private readonly reactions = new Reactions();
   private readonly now: () => number;
   private readonly startedAt: number;
   private pingedAt: number | undefined;
@@ -126,7 +133,7 @@ export class Hub {
     if (session && feed) this.pump(session, feed);
   }
 
-  /** A frame from a fan: only latency reports are used. Reactions are accepted and ignored. */
+  /** A frame from a fan: a latency report or a reaction. */
   message(client: Client, raw: string): void {
     const session = this.sessions.get(client);
     const message = session && parseClientMessage(raw);
@@ -143,7 +150,39 @@ export class Hub {
       if (message.seq <= oldest || message.seq <= (session.acked ?? -1)) return;
       session.acked = message.seq;
       this.latency.paint.record(message.paintMs);
+    } else {
+      const head = this.feeds.get(session.matchId)?.head;
+      if (head === undefined || message.seq > head || message.seq <= head - REACTION_BALLS) return;
+      const now = this.now();
+      if (session.reactedAt !== undefined && now - session.reactedAt < REACTION_GAP_MS) return;
+      session.reactedAt = now;
+      this.reactions.add(session.matchId, message.seq, message.emoji);
     }
+  }
+
+  /** Tells each match's fans the totals that changed. */
+  flushReactions(): void {
+    for (const [matchId, feed] of this.feeds) {
+      this.reactions.prune(matchId, feed.head);
+      for (const { seq, counts } of this.reactions.totals(matchId)) {
+        const message: ServerMessage = { type: 'reactions', seq, counts };
+        this.options.publish(matchTopic(matchId), JSON.stringify(message));
+      }
+    }
+  }
+
+  /** This hub's new taps, to pass to the other hubs. */
+  reactionChanges(): ReturnType<Reactions['changes']> {
+    return this.reactions.changes();
+  }
+
+  /** Another hub's counts. */
+  mergeReactions(
+    matchId: string,
+    hubId: string,
+    balls: readonly { seq: number; counts: ReactionCounts }[],
+  ): void {
+    if (this.feeds.has(matchId)) this.reactions.merge(matchId, hubId, balls);
   }
 
   /** The figures behind `/status` and `/metrics`; the server adds what only it knows. */

@@ -91,25 +91,25 @@ The demo match has id `demo`. One response holds at most 5,000 balls; it then ad
 
 ## Feature status
 
-| Feature                                         | Status   | Notes                                                                                  |
-| ----------------------------------------------- | -------- | -------------------------------------------------------------------------------------- |
-| Live scoreboard, ball feed, scorecard           | Done     |                                                                                        |
-| Catch-up after losing network (`since`)         | Done     |                                                                                        |
-| Always-live `demo` match, a ball every 2.5 s    | Done     | Plus two more simulated matches                                                        |
-| Signup and login                                | Done     |                                                                                        |
-| Predictions and leaderboard                     | Done     |                                                                                        |
-| Fan chat, slow mode, reports and LLM moderation | Done     |                                                                                        |
-| Ask the match                                   | Done     |                                                                                        |
-| LLM commentary                                  | Partial  | Every ball while watched and within the free budget; otherwise templates               |
-| Persistent storage for users, predictions, chat | Done     | Postgres                                                                               |
-| Persistent storage for balls                    | Done     | Postgres, written an over at a time; the newest 200,000 per match are kept             |
-| G1: two hubs with Redis pub/sub                 | Partial  | Each hub computes balls itself; Redis carries chat, results, AI text and admin changes |
-| G2: AI innings summary with 3 highlights        | Done     |                                                                                        |
-| Bonus: wicket push notifications                | Done     |                                                                                        |
-| Bonus: offline scorecard (PWA)                  | Done     |                                                                                        |
-| Bonus: voice Ask                                | Done     |                                                                                        |
-| Admin control panel at `/admin`                 | Done     | Sign in with an admin account                                                          |
-| Emoji reactions                                 | Not done |                                                                                        |
+| Feature                                         | Status  | Notes                                                                                  |
+| ----------------------------------------------- | ------- | -------------------------------------------------------------------------------------- |
+| Live scoreboard, ball feed, scorecard           | Done    |                                                                                        |
+| Catch-up after losing network (`since`)         | Done    |                                                                                        |
+| Always-live `demo` match, a ball every 2.5 s    | Done    | Plus two more simulated matches                                                        |
+| Signup and login                                | Done    |                                                                                        |
+| Predictions and leaderboard                     | Done    |                                                                                        |
+| Fan chat, slow mode, reports and LLM moderation | Done    |                                                                                        |
+| Ask the match                                   | Done    |                                                                                        |
+| LLM commentary                                  | Partial | Every ball while watched and within the free budget; otherwise templates               |
+| Persistent storage for users, predictions, chat | Done    | Postgres                                                                               |
+| Persistent storage for balls                    | Done    | Postgres, written an over at a time; the newest 200,000 per match are kept             |
+| G1: two hubs with Redis pub/sub                 | Partial | Each hub computes balls itself; Redis carries chat, results, AI text and admin changes |
+| G2: AI innings summary with 3 highlights        | Done    |                                                                                        |
+| Bonus: wicket push notifications                | Done    |                                                                                        |
+| Bonus: offline scorecard (PWA)                  | Done    |                                                                                        |
+| Bonus: voice Ask                                | Done    |                                                                                        |
+| Admin control panel at `/admin`                 | Done    | Sign in with an admin account                                                          |
+| Emoji reactions (🔥 😱 👏 per ball)             | Done    | Counted in the hubs' memory, not stored                                                |
 
 "Done" means built and covered by the code and its tests, not that each was tried by hand on the live site. The
 k6 load test has no recorded run against production.

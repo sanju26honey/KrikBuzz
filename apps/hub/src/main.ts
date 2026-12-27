@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { HubStatus } from '@krikbuzz/contracts';
-import { createPresence, subscribeTimelines } from '@krikbuzz/core';
+import { createPresence, createReactionExchange, subscribeTimelines } from '@krikbuzz/core';
 import { defaultMatches } from '@krikbuzz/engine';
 import { loadEnv } from './env.js';
 import { presenceReporter } from './presence.js';
 import { startServer } from './server.js';
+
+const SHARE_REACTIONS_MS = 5000;
 
 const env = loadEnv();
 const matches = defaultMatches({
@@ -42,6 +44,28 @@ const stopTimelines =
         },
       );
 
+// Unique per process too, so a hub never takes another's counts for its own.
+const reactionId = `${hubId}:${randomUUID()}`;
+const exchange =
+  env.REDIS_URL === undefined
+    ? undefined
+    : createReactionExchange(
+        env.REDIS_URL,
+        matches.map((m) => m.id),
+        (matchId, message) => {
+          if (message.hubId !== reactionId) server.hub.mergeReactions(matchId, message.hubId, message.balls);
+        },
+      );
+// Nothing is sent while nobody taps, which is what keeps this within the free Redis allowance.
+const sharer =
+  exchange &&
+  setInterval(() => {
+    for (const { matchId, balls } of server.hub.reactionChanges()) {
+      // Lost counts only make a total on the other hub low until the next tap on that ball.
+      void exchange.publish(matchId, { hubId: reactionId, balls }).catch(() => undefined);
+    }
+  }, SHARE_REACTIONS_MS);
+
 const presence = env.REDIS_URL === undefined ? undefined : createPresence(env.REDIS_URL);
 const reporter =
   presence && presenceReporter(presence, `${hubId}:${randomUUID()}`, () => server.hub.watchedMatches());
@@ -51,6 +75,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopTimelines?.();
     reporter?.stop();
     presence?.close();
+    clearInterval(sharer);
+    exchange?.close();
     server.stop();
     process.exit(0);
   });

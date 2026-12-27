@@ -67,7 +67,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 40 | Match screen | Sticky mini scoreboard (score, overs, run rate, batters, bowler, last 6 balls) + five tabs: Live, Scorecard, Predict, Chat, Ask. Phones: swipeable, tab bar at the bottom. Wide screens: two columns with Predict, Chat and Ask beside the feed, no tab bar |
 | 41 | Home live scores | One `lobby` socket (`/ws?matchId=lobby`) with a compact score line per match after each ball; switch to the match socket when a match opens |
 | 42 | UI stack | Tailwind + shadcn/ui, **light theme by default** with a dark toggle; light CSS animations (no Motion library) |
-| 43 | Emoji reactions | **Not built.** 🔥 😱 👏 per ball; each hub sums taps in memory and broadcasts totals to its fans every 1 s; hubs exchange counts over Upstash at most every 5 s and only while reactions are flowing (≤ ~35K commands/day worst case) |
+| 43 | Emoji reactions | 🔥 😱 👏 per ball; each hub sums taps in memory and broadcasts totals to its fans every 1 s; hubs exchange counts over Upstash at most every 5 s and only while reactions are flowing (≤ ~35K commands/day worst case) |
 | 44 | Ask chips | 3–4 suggestion chips that change with match state; most answered by the no-LLM fast path |
 | 45 | Chat feel | Text + emoji, no images; last 50 messages, older on scroll; auto slow mode up to 1 msg/10 s per fan during spikes; one-tap quick chips ("SIXXX 🔥", "OUT!") |
 | 46 | LLM load spreading | Summaries and Ask go through several Groq models, then several free Gemini Flash models, then template; commentary as in decision 69. Governor tracks each provider/model separately |
@@ -96,7 +96,7 @@ summary with 3 highlights), and the bonuses (wicket push, offline PWA scorecard,
 | 69 | LLM commentary scope | Every ball of a watched match: a wicket gets its own call; the other balls are written six to a call (JSON, one line each). A line holding a figure that is not in its ball's facts is dropped. Model lines are not saved |
 | 70 | REST cap | `GET /balls?since=` returns at most 5,000 balls plus `truncated: true, nextSince` when cut; `since=0`, or none, returns the newest 5,000. Re-seeding is a one-off fresh start that does reset `seq` (exception to decision 11): `snapshot` carries an `epochId`, and clients wipe their IndexedDB copy of that match when it changes |
 | 71 | Prediction window | Accept any over in the current edition that hasn't started; started/finished overs → 409. `over` is 1-based as displayed (1–20). Lock and settlement unchanged |
-| 72 | Guest reactions | **Not built** (decision 43). Guests may react; 1 reaction/s per socket |
+| 72 | Guest reactions | Guests may react; 1 reaction/s per socket |
 | 73 | Local infra | No Docker on the dev PC. Redis + Postgres run as containers on Sanju's **other Windows machine on the same LAN**, driven from the dev PC with the Docker CLI over an SSH context (`docker context create devbox --docker host=ssh://<user>@<devbox>`), so `docker compose up` here starts them there. API, hubs and web run as local Node processes; kill-a-hub = stop a local hub process. Devbox needs Windows OpenSSH Server on, Docker Desktop running under the same user, a fixed address (hostname or DHCP reservation), firewall open for 6379/5432 on the Private profile only, passwords on both. Fallback if the SSH context misbehaves on Windows: start the containers there by hand and point `.env` at the devbox. CI still uses service containers |
 | 74 | Node version | **Node 26 LTS** pinned in `.nvmrc`, `engines` and Render; fall back to Node 24 only if uWebSockets.js lacks Node 26 binaries (uWS installs from its GitHub tag, not npm) |
 | 75 | Git workflow | Short-lived branch per milestone (e.g. `m2-engine`), PR into `main` with CI required, squash merge, Conventional Commits; `main` always deployable (it auto-deploys) |
@@ -216,10 +216,10 @@ Server → client (all JSON with `type`):
 - `snapshot`, `commentary {seq, text}`, `chat`, `chat_retract`, `slow_mode {seconds}`, `leaderboard`,
   `prediction_window {innings, over, open, locksAtSeq, crowdSplit?}`, `prediction_result`, `reactions {seq, counts}`,
   `innings_summary`, `backlog_truncated`, `ping`
-- Declared in the contracts but never sent: `match_reset`, `reactions`
+- Declared in the contracts but never sent: `match_reset`
 - Lobby socket (`matchId=lobby`): `lobby {matches: [{id, score, overs, status}]}` after each ball
-Client → server: `pong`, `ack {seq, paintMs}` (every 20th delivery, decision 91); `react {seq, emoji}` is declared
-but unused. Writes (chat, predict, ask) go over REST.
+Client → server: `pong`, `ack {seq, paintMs}` (every 20th delivery, decision 91); `react {seq, emoji}` for one of the last 24
+balls. Writes (chat, predict, ask) go over REST.
 
 ## 8. Catch-up and reconnect (no missed ball)
 - `/ws?matchId=demo&since=N`: hub subscribes the socket first and queues live messages, sends `snapshot`, sends
@@ -364,7 +364,7 @@ delivery p50 0.2 s and p99 2.6 s (corrected for the PC's clock), worst single ba
 
 **Designed but not built** (checked against the code on 2026-12-26):
 - saving editions to Supabase (the `editions` table is unused)
-- emoji reactions (decisions 43, 72) and the `match_reset` message
+- the `match_reset` message
 - the Upstash 80% / 95% cut-offs (decision 37; `/status` only shows the count)
 - generator checkpoints in Upstash (section 5)
 - team renaming (decision 53)

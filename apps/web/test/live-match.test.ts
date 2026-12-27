@@ -140,6 +140,7 @@ describe('figures with balls missing', () => {
     crowd: {},
     results: 0,
     chat: emptyChat,
+    reactions: {},
     summaries: {},
     slowSeconds: 0,
     connects: 0,
