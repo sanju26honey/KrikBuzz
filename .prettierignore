@@ -3,7 +3,6 @@ pnpm-lock.yaml
 .claude
 **/drizzle
 docs
-we-are-working-on-zippy-muffin.md
 .next
 next-env.d.ts
 apps/web/src/components/ui
