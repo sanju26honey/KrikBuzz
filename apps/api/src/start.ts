@@ -12,6 +12,7 @@ import { buildApp } from './app.js';
 import { Auth } from './auth.js';
 import { BallRecorder } from './ball-recorder.js';
 import { ChatService } from './chat-service.js';
+import { DemoFans } from './demo-fans.js';
 import type { Env } from './env.js';
 import { AskService } from './llm/ask-service.js';
 import { CommentaryService } from './llm/commentary-service.js';
@@ -27,7 +28,11 @@ import type { Store } from './store.js';
 import { VoiceService } from './voice-service.js';
 
 /** Wires the services to a store and serves them. Returns how to stop. */
-export async function startApi(env: Env, store: Store): Promise<() => Promise<void>> {
+export async function startApi(
+  env: Env,
+  store: Store,
+  { demoFans = false }: { demoFans?: boolean } = {},
+): Promise<() => Promise<void>> {
   const publisher = env.REDIS_URL === undefined ? undefined : createEventPublisher(env.REDIS_URL);
 
   const auth = new Auth({ store, jwtSecret: env.JWT_SECRET, adminEmail: env.ADMIN_EMAIL });
@@ -107,6 +112,24 @@ export async function startApi(env: Env, store: Store): Promise<() => Promise<vo
     share: env.LLM_COMMENTARY_SHARE,
   });
   const recorder = new BallRecorder({ matches, store });
+  const fans = demoFans
+    ? new DemoFans({
+        matches,
+        predictions,
+        store,
+        watched: presence && ((matchId) => presence.watched(matchId)),
+      })
+    : undefined;
+  // Seeding must not delay or stop the start; it ticks only once the accounts exist.
+  let fansReady = false;
+  void fans
+    ?.seed()
+    .then(() => {
+      fansReady = true;
+    })
+    .catch((error: unknown) => {
+      console.error('could not seed the demo fans', error);
+    });
   // After a failed write the database is left alone for a while, not asked again every second.
   let recordAfter = 0;
   // Due overs are settled within a second; an idle tick costs no database call.
@@ -118,6 +141,11 @@ export async function startApi(env: Env, store: Store): Promise<() => Promise<vo
       void recorder.tick().catch((error: unknown) => {
         recordAfter = Date.now() + 30_000;
         console.error('could not save balls', error);
+      });
+    }
+    if (fansReady) {
+      void fans?.tick().catch((error: unknown) => {
+        console.error('could not play the demo fans', error);
       });
     }
     // Slow mode also has to switch off when nobody is writing.

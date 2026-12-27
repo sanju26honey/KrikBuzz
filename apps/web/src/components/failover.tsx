@@ -84,11 +84,7 @@ export function Failover() {
       </div>
       <div ref={ref}>
         <p className="mb-2 text-sm font-semibold">For example, if hub a stops mid-over:</p>
-        <ol
-          ref={slats}
-          className="bg-primary grid gap-1 rounded-3xl p-1 sm:grid-cols-2"
-          aria-label="One over, two hubs"
-        >
+        <ol ref={slats} className="grid gap-3 sm:grid-cols-2" aria-label="One over, two hubs">
           <Run hub="Hub a sends these, then stops" balls={BEFORE} tone="bg-[#0b6170]" />
           <Run hub="Hub b sends the rest" balls={AFTER} tone="bg-[#4b2e83]" takesOver={seen} />
         </ol>

@@ -112,7 +112,8 @@ export function createMemoryStore(now: () => number = Date.now): Store {
     },
     saveChat: (chat) => {
       const name = [...users.values()].find((u) => u.id === chat.userId)?.name ?? '';
-      const record = { ...chat, id: String(nextId++), name, createdAt: new Date(now()), retracted: false };
+      const createdAt = chat.createdAt ?? new Date(now());
+      const record = { ...chat, id: String(nextId++), name, createdAt, retracted: false };
       chats.push(record);
       return Promise.resolve(record);
     },

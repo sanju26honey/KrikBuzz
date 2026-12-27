@@ -44,6 +44,8 @@ export interface NewChat {
   userId: string;
   matchId: string;
   text: string;
+  /** Only for seeded history; otherwise the database's clock. */
+  createdAt?: Date;
 }
 
 export interface ChatRecord extends NewChat {

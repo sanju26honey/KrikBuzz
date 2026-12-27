@@ -124,11 +124,14 @@ function MatchLink({
   return (
     <Link
       href={`/match/${match.id}`}
-      className="relative flex h-full flex-col justify-center overflow-hidden rounded-[1.25rem] px-4 py-3 focus-visible:-outline-offset-4 focus-visible:outline-white"
+      className="relative flex h-full flex-col justify-center overflow-hidden rounded-[1.25rem] px-5 py-3 shadow-lg shadow-slate-900/10 transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-xl focus-visible:-outline-offset-4 focus-visible:outline-white"
       style={{ background: board, color: ink }}
     >
       <span className="flex items-center justify-between gap-3 text-sm font-semibold">
-        <span>{statusText}</span>
+        <span className="flex items-center gap-2">
+          {statusText === 'Live' && <span className="size-2 rounded-full bg-current" aria-hidden />}
+          {statusText}
+        </span>
         <CaretRightIcon className="size-5" aria-hidden />
       </span>
       <span className="block text-base leading-snug font-bold">
@@ -160,6 +163,9 @@ function MatchLink({
     </Link>
   );
 }
+
+const NAV =
+  'text-muted-foreground hover:bg-accent hover:text-foreground inline-flex h-11 items-center rounded-lg px-3 text-sm font-semibold';
 
 const STANDALONE = '(display-mode: standalone)';
 
@@ -204,27 +210,35 @@ export function Home() {
       <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6">
         <p className="score-type installed:hidden flex h-11 items-center text-2xl">KrikBuzz Live</p>
         <h1 className="score-type installed:block hidden text-3xl">KrikBuzz Live</h1>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/status"
-            className="text-muted-foreground inline-flex h-11 items-center text-sm underline"
-          >
+        <nav aria-label="Site" className="flex items-center gap-1">
+          <Link href="/status" className={NAV}>
             Server status
+          </Link>
+          <Link href="/admin" className={NAV}>
+            Admin
           </Link>
           <span className="installed:inline hidden">
             <Settings />
           </span>
-        </div>
+        </nav>
       </header>
 
       <main className="mx-auto max-w-6xl px-3 pb-6 sm:px-6">
-        <div className="installed:hidden px-1 pt-2 pb-4 sm:px-0 lg:pt-4">
-          <h1 className="score-type text-[2.5rem] leading-[0.95] text-balance sm:text-5xl lg:text-6xl">
-            Six? Out? <span className="text-primary">KrikBuzz Live saw it.</span>
-          </h1>
-          <p className="text-muted-foreground mt-2 text-base lg:text-lg">
-            Ball-by-ball cricket that stays live when a server stops. No sign-up to watch.
-          </p>
+        <div className="installed:hidden flex flex-col gap-4 px-1 pt-4 pb-5 sm:px-0 lg:flex-row lg:items-end lg:justify-between lg:gap-10 lg:pt-8 lg:pb-7">
+          <div>
+            <h1 className="score-type text-[2.75rem] leading-[0.92] text-balance sm:text-6xl lg:text-7xl">
+              Six? Out? <span className="text-primary">KrikBuzz Live saw it.</span>
+            </h1>
+            <p className="text-muted-foreground mt-3 max-w-[52ch] text-base text-pretty lg:text-lg">
+              Ball-by-ball cricket that stays live when a server stops. No sign-up to watch.
+            </p>
+          </div>
+          <Button asChild className="h-12 shrink-0 rounded-xl px-6 text-base max-lg:w-full">
+            <Link href={featured}>
+              Open the live match
+              <CaretRightIcon aria-hidden />
+            </Link>
+          </Button>
         </div>
 
         {stale && !failed && (
@@ -244,20 +258,20 @@ export function Home() {
           </div>
         )}
 
-        {/* One scoreboard: the film is its screen, the live matches are its boards. */}
+        {/* The film is the screen, the live matches are the boards beside it. */}
         <div
           className={cn(
-            'bg-primary installed:bg-transparent installed:p-0 grid gap-1 rounded-3xl p-1',
+            'grid gap-3',
             // With nothing to show and no server, the film has the wall to itself.
             !(failed && matches.length === 0) &&
               'installed:grid-cols-1 lg:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]',
           )}
         >
-          <div className="installed:hidden">
+          <div className="installed:hidden bg-card self-start overflow-hidden rounded-[1.25rem] border shadow-lg shadow-slate-900/5 lg:self-stretch">
             <Film />
           </div>
           {matches.length > 0 ? (
-            <ul aria-label="Matches" className="flex flex-col gap-1">
+            <ul aria-label="Matches" className="flex flex-col gap-3">
               {matches.map((match) => (
                 <li key={match.id} className="min-h-28 flex-1">
                   <MatchLink
@@ -271,12 +285,9 @@ export function Home() {
             </ul>
           ) : (
             !failed && (
-              <div className="flex flex-col gap-1" role="status" aria-label="Loading matches">
+              <div className="flex flex-col gap-3" role="status" aria-label="Loading matches">
                 {[0, 1, 2].map((i) => (
-                  <Skeleton
-                    key={i}
-                    className="bg-card/20 installed:bg-muted min-h-28 flex-1 rounded-[1.25rem]"
-                  />
+                  <Skeleton key={i} className="bg-muted min-h-28 flex-1 rounded-[1.25rem]" />
                 ))}
               </div>
             )
@@ -322,7 +333,6 @@ export function Home() {
       </main>
 
       <footer className="installed:hidden text-muted-foreground mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm sm:px-6">
-        <p></p>
         <p>
           Built by Sanju (
           <a href="https://sanju26.in" className="underline">
