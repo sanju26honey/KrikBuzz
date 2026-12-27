@@ -29,7 +29,7 @@ const value = ({ innings, over }: OverChoice) => `${innings}-${over}`;
 const STATUS: Record<Prediction['status'], string> = {
   open: 'Open',
   locked: 'Locked',
-  won: 'Won +10',
+  won: 'Won',
   lost: 'Missed',
   void: 'Over not completed',
 };
@@ -114,7 +114,7 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
       <section className="bg-card space-y-3 rounded-xl border p-3">
         <h2 className="text-lg font-bold">Predict the runs in an over</h2>
         <p className="text-muted-foreground text-sm">
-          Tap a range before the over starts. A right pick earns 10 points.
+          Tap a range before the over starts. A right pick earns 10 points, the range next to it 3.
         </p>
         {current && (
           <p className="bg-secondary rounded-lg px-3 py-2 font-semibold">
@@ -205,7 +205,10 @@ function Picks({ matchId, state, refresh }: { matchId: string; state: LiveState;
                       {p.editionId === mine?.editionId ? '' : 'Last match, '}
                       {label(p)}: <b>{p.bucket}</b>
                     </span>
-                    <span className="shrink-0 font-semibold">{STATUS[p.status]}</span>
+                    <span className="shrink-0 font-semibold">
+                      {STATUS[p.status]}
+                      {p.points ? ` +${p.points}` : ''}
+                    </span>
                   </div>
                   {crowd && (
                     <p className="text-muted-foreground text-sm">

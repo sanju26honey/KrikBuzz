@@ -96,7 +96,8 @@ export interface Store {
   /** How many picked each bucket. */
   overPicks(over: OverKey): Promise<Partial<Record<PredictionBucket, number>>>;
   /**
-   * Scores the unsettled picks of an over: 10 points for `winner`, none for the rest; a null winner voids
+   * Scores the unsettled picks of an over: 10 points for `winner`, 3 for a bucket next to it, none for the
+   * rest; a null winner voids
    * them. Returns how many were settled.
    */
   settleOver(over: OverKey, winner: PredictionBucket | null, settledAt: Date): Promise<number>;

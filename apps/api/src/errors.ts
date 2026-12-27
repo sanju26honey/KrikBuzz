@@ -6,6 +6,7 @@ const STATUS: Record<ErrorCode, number> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  moderated: 422,
   rate_limited: 429,
   internal: 500,
 };

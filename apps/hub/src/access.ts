@@ -1,7 +1,7 @@
 /** Who may connect to a hub, and how many times from one address (decision 61, section 11a). */
 import { timingSafeEqual } from 'node:crypto';
 
-export const SOCKETS_PER_ADDRESS = 50;
+export const SOCKETS_PER_ADDRESS = 200;
 
 export interface AccessOptions {
   edgeKey?: string | undefined;

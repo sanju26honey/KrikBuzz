@@ -68,5 +68,5 @@ k6 run -e WS_URLS=wss://krikbuzz.<account>.workers.dev -e LOADTEST_KEY=... infra
 - Resume the three services.
 - Have a free pinger (UptimeRobot, cron-job.org) call each service's own address every 5 to 10 minutes:
   `/api/health` on the API, `/health` on each hub.
-- Optionally, so that `since=0` returns the whole history (decision 70), set `MATCH_EPOCH_MS` to the current
+- Optionally, to start the match history afresh, set `MATCH_EPOCH_MS` to the current
   time in milliseconds, with the same value on all three services.

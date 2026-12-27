@@ -8,7 +8,7 @@ import {
 } from '@krikbuzz/contracts';
 import { defaultMatches } from '@krikbuzz/engine';
 import { describe, expect, it } from 'vitest';
-import { buildApp } from '../src/app.js';
+import { buildApp, SIGNUPS_PER_HOUR } from '../src/app.js';
 import { Auth } from '../src/auth.js';
 import { ChatService } from '../src/chat-service.js';
 import { MatchService } from '../src/match-service.js';
@@ -94,15 +94,16 @@ describe('health and auth', () => {
     expect((await t.post('/api/auth/login', { email: 'x@y.test', password: 'nope' })).statusCode).toBe(401);
   });
 
-  it('allows 5 signups an hour from one address', async () => {
+  it('limits signups per hour from one address', async () => {
     const t = await setup();
     const signup = (n: number) => t.post('/api/auth/signup', { ...FAN, email: `fan${n}@krikbuzz.test` });
-    for (let n = 0; n < 5; n++) expect((await signup(n)).statusCode).toBe(200);
-    const sixth = await signup(5);
-    expect([sixth.statusCode, code(sixth.json())]).toEqual([429, 'rate_limited']);
+    for (let n = 0; n < SIGNUPS_PER_HOUR; n++) expect((await signup(n)).statusCode).toBe(200);
+    const next = await signup(SIGNUPS_PER_HOUR);
+    expect([next.statusCode, code(next.json())]).toEqual([429, 'rate_limited']);
     t.advance(3_600_000 / INTERVAL);
-    expect((await signup(5)).statusCode).toBe(200);
-  });
+    expect((await signup(SIGNUPS_PER_HOUR)).statusCode).toBe(200);
+    // Each signup is a real bcrypt hash.
+  }, 60_000);
 
   it('answers bad input with the error shape', async () => {
     const t = await setup();
@@ -143,10 +144,20 @@ describe('matches and balls', () => {
   it('cuts a long page at 5,000 and says where to carry on', async () => {
     const t = await setup();
     t.advance(6000);
-    const page = await t.balls('?since=0');
+    const page = await t.balls('?since=1');
     expect(page.balls).toHaveLength(LIMITS.ballsPageMax);
-    expect(page).toMatchObject({ truncated: true, nextSince: 5000 });
-    expect((await t.balls('?since=5000')).balls.at(-1)?.seq).toBe(6100);
+    expect(page).toMatchObject({ truncated: true, nextSince: 5001 });
+    expect((await t.balls('?since=5001')).balls.at(-1)?.seq).toBe(6100);
+  });
+
+  it('gives the newest 5,000 for since=0 or no since', async () => {
+    const t = await setup();
+    t.advance(6000);
+    for (const query of ['?since=0', '']) {
+      const { balls, truncated } = await t.balls(query);
+      expect([balls[0]?.seq, balls.at(-1)?.seq, balls.length]).toEqual([1101, 6100, 5000]);
+      expect(truncated).toBeUndefined();
+    }
   });
 
   it('404s an unknown match and 400s a bad since', async () => {

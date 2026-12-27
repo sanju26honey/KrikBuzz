@@ -28,7 +28,10 @@ export interface ChatServiceOptions {
   store: Store;
   /** Sends to the hubs, which pass it on to their fans. */
   publish?: ((matchId: string, message: ServerMessage) => Promise<void>) | undefined;
+  /** Judges a reported message. */
   review?: Reviewer;
+  /** Judges a message before it is posted. */
+  screen?: Reviewer;
   now?: () => number;
 }
 
@@ -55,7 +58,7 @@ export class ChatService {
   async post(matchId: string, user: JwtClaims, text: string): Promise<ChatMessage> {
     this.options.matches.engine(matchId);
     const blocked = blockedReason(text);
-    if (blocked !== undefined) throw new ApiError('bad_request', blocked);
+    if (blocked !== undefined) throw new ApiError('moderated', blocked);
     const room = this.room(matchId);
     await this.refresh(matchId, room);
 
@@ -68,6 +71,10 @@ export class ChatService {
       throw new ApiError('rate_limited', 'too many messages, wait a few seconds');
     }
     room.lastSent.set(user.sub, now);
+    // After the rate limits, so a flood cannot spend the model's budget.
+    if (await (this.options.screen ?? isAbusive)(text)) {
+      throw new ApiError('moderated', 'keep it clean, please');
+    }
     room.recent.push(now);
 
     const { id, createdAt } = await this.options.store.saveChat({ matchId, userId: user.sub, text });

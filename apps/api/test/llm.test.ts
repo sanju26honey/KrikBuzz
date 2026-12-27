@@ -122,10 +122,16 @@ describe('ask', () => {
       'How many do they need?',
       'target',
     ]) {
-      expect(fastAnswer(fast, state), fast).toBeDefined();
+      expect(
+        fastAnswer(fast, state, () => played),
+        fast,
+      ).toBeDefined();
     }
     for (const open of ['why did the score stall?', 'who is batting best today', 'how many sixes so far']) {
-      expect(fastAnswer(open, state), open).toBeUndefined();
+      expect(
+        fastAnswer(open, state, () => played),
+        open,
+      ).toBeUndefined();
     }
   });
 
@@ -213,6 +219,20 @@ describe('innings summaries', () => {
   });
 });
 
+describe('grounded answers', () => {
+  it('names the leaders of the match without a model', async () => {
+    const t = await setup();
+    expect(answerOf(await t.post('Who is the top scorer?'))).toMatch(/is the top scorer with \d+ from/);
+    expect(answerOf(await t.post('Who has the most wickets?'))).toMatch(/most wickets|taken a wicket/);
+    expect(t.model).not.toHaveBeenCalled();
+  });
+
+  it('refuses a model answer holding a figure the data does not', async () => {
+    const t = await setup(() => 'They have 987 runs.');
+    expect(answerOf(await t.post('How is this going?'))).toContain('Here is where it stands');
+  });
+});
+
 describe('commentary', () => {
   it('is rewritten for a watched wicket only', async () => {
     const t = await setup(() => 'What a wicket!');
@@ -240,7 +260,7 @@ describe('commentary', () => {
     expect(prompt).toContain(`${firstWicket.score.runs}/${firstWicket.score.wickets} after`);
   });
 
-  it('costs nothing while nobody watches, and nothing for other balls', async () => {
+  it('costs nothing while nobody watches', async () => {
     const t = await setup();
     t.watched.mockResolvedValue(false);
     for (let seq = 1; seq <= firstWicket.seq; seq++) {
@@ -250,6 +270,27 @@ describe('commentary', () => {
     await t.commentary.idle();
     expect(t.model).not.toHaveBeenCalled();
     expect(t.events).toEqual([]);
+  });
+
+  it('writes the other balls six to a call, dropping a line with an invented figure', async () => {
+    const t = await setup((r) => {
+      if (!r.json) return 'Gone!';
+      const lines = r.prompt
+        .split('\n')
+        .map((_, i) => (i === 0 ? 'He now has 987 runs!' : 'Lovely cricket.'));
+      return JSON.stringify({ lines });
+    });
+    const own = played.filter((b) => b.seq >= 1 && !b.wicket).slice(0, 6);
+    for (let seq = 0; seq <= own.at(-1)!.seq; seq++) {
+      t.at(seq);
+      await t.commentary.tick();
+    }
+    await t.commentary.idle();
+    const written = t.events.flatMap((e) =>
+      e.type === 'commentary' && e.text === 'Lovely cricket.' ? [e.seq] : [],
+    );
+    expect(written).toEqual(own.slice(1).map((b) => b.seq));
+    expect(t.events.some((e) => e.type === 'commentary' && e.text.includes('987'))).toBe(false);
   });
 
   it('keeps the template line when the model fails', async () => {

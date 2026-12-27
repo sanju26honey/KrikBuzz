@@ -58,7 +58,14 @@ export async function startApi(env: Env, store: Store): Promise<() => Promise<vo
   const governor = new Governor(llmStore?.counters);
   const chain = new LlmChain(providers, { governor });
 
-  const chat = new ChatService({ matches, store, publish: publisher?.send, review: llmReviewer(chain) });
+  const chat = new ChatService({
+    matches,
+    store,
+    publish: publisher?.send,
+    review: llmReviewer(chain),
+    // Every message is screened, so it waits less and leaves half of each day's budget to Ask and summaries.
+    screen: llmReviewer(chain, { deadlineMs: 2000, share: 0.5 }),
+  });
   const summaries = new SummaryService({ matches, store, chain, publish: publisher?.send });
   const ask = new AskService({
     matches,
